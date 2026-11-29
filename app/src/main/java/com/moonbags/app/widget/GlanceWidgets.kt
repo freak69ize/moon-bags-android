@@ -284,21 +284,21 @@ private fun cmcSpot(value: Double, currency: String): String {
 }
 
 fun frameBitmap(width: Int, height: Int, color: Int, stroke: Float, radius: Float): Bitmap {
-    val out = Bitmap.createBitmap(width.coerceAtLeast(8), height.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
+    val w = width.coerceAtLeast(8)
+    val h = height.coerceAtLeast(8)
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
-    val outer = RectF(0f, 0f, out.width.toFloat(), out.height.toFloat())
-    val outerRadius = radius.coerceAtLeast(0f).coerceAtMost(minOf(outer.width(), outer.height()) / 2f)
-    val clip = Path().apply { addRoundRect(outer, outerRadius, outerRadius, Path.Direction.CW) }
-    canvas.clipPath(clip)
-    val inset = (stroke / 2f).coerceAtLeast(0.5f)
-    val rect = RectF(inset, inset, out.width - inset, out.height - inset)
-    val corner = (outerRadius - inset).coerceAtLeast(0f).coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
-    canvas.drawRoundRect(rect, corner, corner, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val half = (stroke / 2f).coerceAtLeast(0.5f)
+    val rect = RectF(half, half, w - half, h - half)
+    val corner = (radius - half).coerceIn(0f, minOf(rect.width(), rect.height()) / 2f)
+    val path = Path().apply { addRoundRect(rect, corner, corner, Path.Direction.CW) }
+    canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = stroke
         this.color = color
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
+        isDither = true
     })
     return out.freeze()
 }
@@ -415,7 +415,13 @@ private fun Chrome(
     val size = LocalSize.current
     val density = context.resources.displayMetrics.density
     val cornerDp = snap.cornerDp.coerceIn(0, 48)
-    val cornerPx = cornerDp * density
+    val systemRadiusPx = if (android.os.Build.VERSION.SDK_INT >= 31) {
+        runCatching { context.resources.getDimension(android.R.dimen.system_app_widget_background_radius) }.getOrDefault(0f)
+    } else {
+        0f
+    }
+    val cornerPx = maxOf(cornerDp * density, systemRadiusPx)
+    val outlineDp = (cornerPx / density).coerceAtLeast(0f)
     val widthPx = (size.width.value * density).toInt().coerceAtLeast(8)
     val heightPx = (size.height.value * density).toInt().coerceAtLeast(8)
     val stroke = snap.strokeDp.coerceIn(0.5f, 8f) * density
@@ -430,8 +436,7 @@ private fun Chrome(
     Box(
         modifier = GlanceModifier
             .fillMaxSize()
-            .cornerRadius(cornerDp.dp)
-            .border(snap.strokeDp.dp, ColorProvider(snap.border)),
+            .cornerRadius(outlineDp.dp),
     ) {
         if (plate != null) {
             Image(provider = ImageProvider(plate), contentDescription = null, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
@@ -466,8 +471,6 @@ private fun Chrome(
         }
     }
 }
-
-private fun GlanceModifier.border(width: androidx.compose.ui.unit.Dp, color: ColorProvider): GlanceModifier = this
 
 private fun launchAction(context: Context, pkg: String): Action? {
     if (pkg.isBlank()) return null
