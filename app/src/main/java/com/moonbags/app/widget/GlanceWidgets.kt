@@ -262,10 +262,11 @@ fun render(
 
 private fun parseSpark(raw: String?): List<Double> {
     if (raw.isNullOrBlank()) return emptyList()
-    val all = raw.split(",").mapNotNull { it.toDoubleOrNull() }
-    if (all.size <= 48) return all
-    val step = all.size / 48
-    return all.filterIndexed { index, _ -> index % step == 0 }
+    val all = raw.split(",").mapNotNull { it.toDoubleOrNull() }.filter { it.isFinite() && it > 0.0 }
+    val cleaned = smoothSpark(all)
+    if (cleaned.size <= 48) return cleaned
+    val step = cleaned.size / 48
+    return cleaned.filterIndexed { index, _ -> index % step == 0 }
 }
 
 private fun cmcSpot(value: Double, currency: String): String {
@@ -285,9 +286,13 @@ private fun cmcSpot(value: Double, currency: String): String {
 fun frameBitmap(width: Int, height: Int, color: Int, stroke: Float, radius: Float): Bitmap {
     val out = Bitmap.createBitmap(width.coerceAtLeast(8), height.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
-    val inset = stroke / 2f
+    val outer = RectF(0f, 0f, out.width.toFloat(), out.height.toFloat())
+    val outerRadius = radius.coerceAtLeast(0f).coerceAtMost(minOf(outer.width(), outer.height()) / 2f)
+    val clip = Path().apply { addRoundRect(outer, outerRadius, outerRadius, Path.Direction.CW) }
+    canvas.clipPath(clip)
+    val inset = (stroke / 2f).coerceAtLeast(0.5f)
     val rect = RectF(inset, inset, out.width - inset, out.height - inset)
-    val corner = (radius - inset).coerceAtLeast(0f).coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
+    val corner = (outerRadius - inset).coerceAtLeast(0f).coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
     canvas.drawRoundRect(rect, corner, corner, Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = stroke
@@ -339,9 +344,10 @@ private fun Bitmap.freeze(): Bitmap {
 
 fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int = 120, strokePx: Float = 3.5f): Bitmap {
     val bitmap = Bitmap.createBitmap(width.coerceAtLeast(8), height.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
-    if (values.size < 2) return bitmap.freeze()
-    val min = values.min()
-    val max = values.max().let { if (it == min) it + 1 else it }
+    val points = smoothSpark(values)
+    if (points.size < 2) return bitmap.freeze()
+    val min = points.min()
+    val max = points.max().let { if (it == min) it + 1 else it }
     val color = if (up) 0xFF3DDC84.toInt() else 0xFFFF4D4D.toInt()
     val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         this.color = color
@@ -354,13 +360,31 @@ fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int
     val innerW = (bitmap.width - pad * 2).coerceAtLeast(1f)
     val innerH = (bitmap.height - pad * 2).coerceAtLeast(1f)
     val path = Path()
-    values.forEachIndexed { index, value ->
-        val x = pad + index / (values.size - 1f) * innerW
+    points.forEachIndexed { index, value ->
+        val x = pad + index / (points.size - 1f) * innerW
         val y = pad + ((1f - ((value - min) / (max - min)).toFloat()) * innerH)
         if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     Canvas(bitmap).drawPath(path, stroke)
     return bitmap.freeze()
+}
+
+private fun smoothSpark(values: List<Double>): List<Double> {
+    val finite = values.filter { it.isFinite() && it > 0.0 }
+    if (finite.size < 2) return finite
+    val sorted = finite.sorted()
+    val median = sorted[sorted.size / 2]
+    val kept = if (median <= 0.0) finite else finite.filter { value ->
+        val ratio = value / median
+        ratio in 0.2..5.0
+    }
+    val source = if (kept.size >= 2) kept else finite
+    if (source.size < 3) return source
+    return source.mapIndexed { index, value ->
+        val prev = source[(index - 1).coerceAtLeast(0)]
+        val next = source[(index + 1).coerceAtMost(source.lastIndex)]
+        (prev + value + next) / 3.0
+    }
 }
 
 private fun clipToWidget(source: Bitmap, width: Int, height: Int, radius: Float): Bitmap {

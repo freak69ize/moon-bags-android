@@ -221,10 +221,6 @@ private fun LaunchSplash(path: String?, onSkip: () -> Unit) {
             AsyncImage(model = File(path), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
         }
-        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Moon Bags", color = com.moonbags.app.ui.theme.Paper, style = MaterialTheme.typography.displayMedium)
-            Text("NIGHT DESK", color = Brass)
-        }
     }
 }
 
@@ -1030,12 +1026,12 @@ private fun parseHex(hex: String): Color = runCatching { Color(android.graphics.
 
 private val BasicColors = listOf(
     "#000000",
-    "#E23D3D",
-    "#3AA0FF",
-    "#A56BFF",
-    "#F472B6",
-    "#3DDC84",
-    "#F08A2A",
+    "#FF1F1F",
+    "#0066FF",
+    "#7A1FFF",
+    "#FF1F7A",
+    "#00C853",
+    "#FF6A00",
 )
 
 @Composable
