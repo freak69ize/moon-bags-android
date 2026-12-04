@@ -167,7 +167,8 @@ object WidgetSnapshots {
         val raw = graph.media.decodeForWidget(config.backgroundPath, 640)
         val tint = runCatching { android.graphics.Color.parseColor(settings.widgetBorder) }.getOrDefault(0xFF3A3842.toInt())
         val background = raw?.let { widgetPlate(it, tint, 0.98f, settings.widgetTint) }
-        val cmcLine = runCatching { parseCmcLine(graph.market.cmcWidgetFacts(config.coinId).first) }.getOrDefault(emptyList())
+        val coinName = quotes.find { it.coinId == config.coinId }?.name.orEmpty()
+        val cmcLine = runCatching { parseCmcLine(graph.market.cmcSparkline(config.coinId, coinName)) }.getOrDefault(emptyList())
         return render(config, settings.currency, settings.hideBalances, global, quotes, holdings, background)
             .copy(
                 spark = cmcLine,
@@ -367,14 +368,16 @@ fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int
         strokeCap = Paint.Cap.ROUND
     }
     val pad = strokePx + 1f
-    val padY = if (raw) strokePx else pad
+    val padY = if (raw) 0f else pad
     val padX = if (raw) 0f else pad
+    val top = if (raw) bitmap.height * 0.58f else padY
+    val bottom = if (raw) bitmap.height - 1f else bitmap.height - padY
     val innerW = (bitmap.width - padX * 2 - 1f).coerceAtLeast(1f)
-    val innerH = (bitmap.height - padY * 2).coerceAtLeast(1f)
+    val innerH = (bottom - top).coerceAtLeast(1f)
     val path = Path()
     points.forEachIndexed { index, value ->
         val x = padX + index / (points.size - 1f) * innerW
-        val y = padY + ((1f - ((value - min) / (max - min)).toFloat()) * innerH)
+        val y = top + ((1f - ((value - min) / (max - min)).toFloat()) * innerH)
         if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     Canvas(bitmap).drawPath(path, stroke)
@@ -459,6 +462,7 @@ private fun Chrome(
             Box(modifier = GlanceModifier.fillMaxSize().background(ColorProvider(fill))) {}
         }
         underlay()
+        Image(provider = ImageProvider(frame), contentDescription = null, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         if (snap.spark.size > 1) {
             val chart = sparkBitmap(
                 snap.spark,
@@ -475,7 +479,6 @@ private fun Chrome(
                 contentScale = ContentScale.FillBounds,
             )
         }
-        Image(provider = ImageProvider(frame), contentDescription = null, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         Column(modifier = GlanceModifier.fillMaxSize().padding(contentPadding)) {
             if (showTitle) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

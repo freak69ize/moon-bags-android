@@ -895,6 +895,19 @@ class MarketRepository(
         }
     }
 
+    fun cmcSparkline(coinId: String, name: String = ""): String {
+        val direct = cmcWidgetFacts(coinId).first
+        if (direct.isNotBlank()) return direct
+        val slug = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+        if (slug.isBlank()) return ""
+        val id = runCatching {
+            JSONObject(cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail?slug=$slug"))
+                .optJSONObject("data")?.optInt("id") ?: 0
+        }.getOrDefault(0)
+        if (id <= 0) return ""
+        return fetchCmcChart(id.toString(), "1D").ifBlank { fetchCmcChart(id.toString(), "7D") }
+    }
+
     fun widgetVolume(coinId: String, symbol: String, name: String): Double {
         val listed = runCatching { cmcWidgetFacts(coinId).second }.getOrDefault(0.0)
         if (listed > 0.0) return listed
