@@ -355,35 +355,30 @@ private fun parseCmcLine(raw: String?): List<Double> {
     return if (points.size >= 2) points else emptyList()
 }
 
-fun testLineBitmap(values: List<Double>, width: Int, height: Int, strokePx: Float): Bitmap {
+fun edgeSparkBitmap(values: List<Double>, up: Boolean, width: Int, height: Int, strokePx: Float): Bitmap {
     val bitmap = Bitmap.createBitmap(width.coerceAtLeast(8), height.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
+    canvas.drawColor(0xFF121212.toInt())
+    val points = values.filter { it.isFinite() && it > 0.0 }
+    if (points.size < 2) return bitmap.freeze()
+    val min = points.min()
+    val max = points.max().let { if (it == min) it + 1 else it }
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (up) 0xFF3DDC84.toInt() else 0xFFFF3B30.toInt()
         style = Paint.Style.STROKE
+        strokeWidth = strokePx
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
-    val points = values.filter { it.isFinite() && it > 0.0 }
-    if (points.size >= 2) {
-        paint.color = 0xFFFF0000.toInt()
-        paint.strokeWidth = strokePx
-        val min = points.min()
-        val max = points.max().let { if (it == min) it + 1 else it }
-        val top = bitmap.height * 0.62f
-        val bottom = bitmap.height - strokePx
-        val path = Path()
-        points.forEachIndexed { index, value ->
-            val x = index / (points.size - 1f) * (bitmap.width - 1f)
-            val y = top + ((1f - ((value - min) / (max - min)).toFloat()) * (bottom - top))
-            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        canvas.drawPath(path, paint)
-    } else {
-        paint.color = 0xFF9A9A9A.toInt()
-        paint.strokeWidth = 2f
-        val y = bitmap.height / 2f
-        canvas.drawLine(0f, y, bitmap.width - 1f, y, paint)
+    val top = strokePx / 2f
+    val bottom = bitmap.height - strokePx / 2f
+    val path = Path()
+    points.forEachIndexed { index, value ->
+        val x = index / (points.size - 1f) * (bitmap.width - 1f)
+        val y = top + ((1f - ((value - min) / (max - min)).toFloat()) * (bottom - top))
+        if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
+    canvas.drawPath(path, paint)
     return bitmap.freeze()
 }
 
@@ -725,25 +720,6 @@ private fun CoinCardLayout(card: CoinCard) {
             .cornerRadius(18.dp)
             .background(ColorProvider(WidgetFill)),
     ) {
-        if (card.spark.size > 1) {
-            android.util.Log.i("MoonBags", "widget draw red spark points=${card.spark.size}")
-        } else {
-            android.util.Log.i("MoonBags", "widget draw gray fallback points=${card.spark.size}")
-        }
-        val size = LocalSize.current
-        val density = LocalContext.current.resources.displayMetrics.density
-        val chart = testLineBitmap(
-            card.spark,
-            minOf(512, (size.width.value * density).toInt().coerceAtLeast(32)),
-            minOf(512, (size.height.value * density).toInt().coerceAtLeast(32)),
-            3f * density,
-        )
-        Image(
-            provider = ImageProvider(chart),
-            contentDescription = "Sparkline test",
-            modifier = GlanceModifier.fillMaxSize(),
-            contentScale = ContentScale.FillBounds,
-        )
         Column(modifier = GlanceModifier.fillMaxSize()) {
         Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(10.dp)) {
             Column(modifier = GlanceModifier.fillMaxWidth()) {
@@ -793,6 +769,23 @@ private fun CoinCardLayout(card: CoinCard) {
                     Text(card.volume, style = TextStyle(color = ColorProvider(White), fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                 }
             }
+        }
+        if (card.spark.size >= 2) {
+            val size = LocalSize.current
+            val density = LocalContext.current.resources.displayMetrics.density
+            val chart = edgeSparkBitmap(
+                card.spark,
+                card.up,
+                minOf(512, (size.width.value * density).toInt().coerceAtLeast(32)),
+                (32f * density).toInt().coerceAtLeast(24),
+                2f * density,
+            )
+            Image(
+                provider = ImageProvider(chart),
+                contentDescription = "Sparkline",
+                modifier = GlanceModifier.fillMaxWidth().height(32.dp),
+                contentScale = ContentScale.FillBounds,
+            )
         }
         }
     }
