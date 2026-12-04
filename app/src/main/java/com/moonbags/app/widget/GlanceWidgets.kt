@@ -53,6 +53,9 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import android.graphics.BitmapFactory
+import androidx.glance.layout.defaultWeight
+import com.moonbags.app.MainActivity
 import com.moonbags.app.MoonBagsApp
 import com.moonbags.app.R
 import com.moonbags.app.data.local.GlobalEntity
@@ -624,45 +627,121 @@ class PillWidget : GlanceAppWidget() {
     }
 }
 
+private fun squareLogo(url: String): Bitmap? {
+    val stream = java.net.URL(url).openStream()
+    val raw = stream.use { BitmapFactory.decodeStream(it) } ?: return null
+    val side = minOf(raw.width, raw.height).coerceAtLeast(1)
+    val x = ((raw.width - side) / 2).coerceAtLeast(0)
+    val y = ((raw.height - side) / 2).coerceAtLeast(0)
+    return Bitmap.createBitmap(raw, x, y, side, side)
+}
+
 class SparklineWidget : GlanceAppWidget() {
+    override val sizeMode = SizeMode.Exact
+
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snap = WidgetSnapshots.load(context, id, WidgetKinds.SPARK)
+        val graph = (context.applicationContext as MoonBagsApp).graph
+        val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
+        val savedCoin = context.getSharedPreferences("widget_coins", Context.MODE_PRIVATE).getString("coin_$appWidgetId", null)
+        val coinId = graph.db.widgets().get(appWidgetId)?.coinId?.takeIf { it.isNotBlank() } ?: savedCoin ?: "bitcoin"
+        val quote = graph.db.market().quotes().find { it.coinId == coinId }
+        val currency = quote?.currency?.ifBlank { "usd" } ?: "usd"
+        val facts = runCatching { graph.market.cmcWidgetFacts(coinId) }.getOrDefault("" to 0.0)
+        val spark = parseSpark(facts.first)
+        val name = quote?.name?.ifBlank { null } ?: snap.title
+        val capText = CompactMoney.cap(quote?.marketCap ?: 0.0, currency)
+        val volumeText = if (facts.second > 0.0) CompactMoney.format(facts.second, currency) else "—"
+        val logo = quote?.imageUrl?.takeIf { it.startsWith("http") }?.let { url ->
+            runCatching { squareLogo(url) }.getOrNull()
+        }
         provideContent {
             val size = LocalSize.current
             val density = LocalContext.current.resources.displayMetrics.density
             val chartW = minOf(512, (size.width.value * density).toInt().coerceAtLeast(32))
-            val chartH = minOf(512, (size.height.value * density).toInt().coerceAtLeast(32))
-            val chart = sparkBitmap(snap.spark, snap.up, chartW, chartH, 2.5f)
-            val height = size.height
-            val nameSize = when {
-                height < 140.dp -> 18.sp
-                height > 260.dp -> 34.sp
-                else -> 22.sp
-            }
-            Chrome(snap, showTitle = false, tapBody = false, showRefresh = false, contentPadding = 0.dp, underlay = {
-                if (snap.spark.size > 1) {
-                    Image(
-                        provider = ImageProvider(chart),
-                        contentDescription = "7 day trend",
-                        modifier = GlanceModifier.fillMaxSize(),
-                        contentScale = ContentScale.FillBounds,
-                    )
-                }
-            }) {
-                Column(modifier = GlanceModifier.fillMaxSize().padding(12.dp)) {
-                    Text(snap.title, style = TextStyle(color = ColorProvider(White), fontSize = 11.sp, fontWeight = FontWeight.Medium))
-                    Text(snap.primary, style = TextStyle(color = ColorProvider(Paper), fontSize = nameSize, fontWeight = FontWeight.Bold))
-                    Text(snap.secondary, style = TextStyle(color = ColorProvider(if (snap.up) UpColor else DownColor), fontSize = if (height > 260.dp) 16.sp else 12.sp))
-                    Spacer(modifier = GlanceModifier.defaultWeight())
-                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(snap.refreshNote, style = TextStyle(color = ColorProvider(Color(0xFFEFE8DC).copy(alpha = 0.65f)), fontSize = 10.sp))
-                        Spacer(modifier = GlanceModifier.defaultWeight())
-                        Image(
-                            provider = ImageProvider(R.drawable.ic_refresh),
-                            contentDescription = "Refresh",
-                            modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
-                            colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(Color(0xFFE8E6E6).copy(alpha = 0.65f))),
+            val chartH = 96
+            val chart = if (spark.size > 1) sparkBitmap(spark, snap.up, chartW, chartH, 2.5f) else null
+            val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).let { actionStartActivity(it) }
+            val muted = Color(0xFF9A9A9A)
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxSize()
+                    .cornerRadius(18.dp)
+                    .background(ColorProvider(Color(0xFF121212))),
+            ) {
+                Column(modifier = GlanceModifier.fillMaxSize()) {
+                    Column(modifier = GlanceModifier.fillMaxWidth().padding(start = 13.dp, end = 13.dp, top = 13.dp)) {
+                        Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (logo != null) {
+                                Image(
+                                    provider = ImageProvider(logo),
+                                    contentDescription = name,
+                                    modifier = GlanceModifier.size(42.dp),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            } else {
+                                Box(
+                                    modifier = GlanceModifier.size(42.dp).background(ColorProvider(Color(0xFF2A2A2A))),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(name.take(1).uppercase(), style = TextStyle(color = ColorProvider(White), fontSize = 16.sp, fontWeight = FontWeight.Bold))
+                                }
+                            }
+                            Spacer(modifier = GlanceModifier.width(11.dp))
+                            Text(
+                                name,
+                                modifier = GlanceModifier.defaultWeight(),
+                                style = TextStyle(color = ColorProvider(White), fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                            )
+                            Image(
+                                provider = ImageProvider(R.drawable.ic_pencil),
+                                contentDescription = "Edit",
+                                modifier = GlanceModifier.size(20.dp).clickable(open),
+                                colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
+                            )
+                            Spacer(modifier = GlanceModifier.width(13.dp))
+                            Image(
+                                provider = ImageProvider(R.drawable.ic_refresh),
+                                contentDescription = "Refresh",
+                                modifier = GlanceModifier.size(20.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
+                                colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
+                            )
+                        }
+                        Spacer(modifier = GlanceModifier.height(3.dp))
+                        Text(snap.primary, style = TextStyle(color = ColorProvider(White), fontSize = 23.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                        Spacer(modifier = GlanceModifier.height(9.dp))
+                        Text(
+                            (if (snap.up) "▲ " else "▼ ") + snap.secondary.removePrefix("+").removePrefix("-"),
+                            style = TextStyle(color = ColorProvider(if (snap.up) UpColor else DownColor), fontSize = 17.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1,
                         )
+                    }
+                    if (chart != null) {
+                        Image(
+                            provider = ImageProvider(chart),
+                            contentDescription = "CoinMarketCap trend",
+                            modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                            contentScale = ContentScale.FillBounds,
+                        )
+                    } else {
+                        Spacer(modifier = GlanceModifier.height(15.dp))
+                    }
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth().padding(start = 13.dp, end = 13.dp, bottom = 13.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Column(modifier = GlanceModifier.defaultWeight()) {
+                            Text("Market Cap", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
+                            Spacer(modifier = GlanceModifier.height(3.dp))
+                            Text(capText, style = TextStyle(color = ColorProvider(White), fontSize = 17.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
+                        Spacer(modifier = GlanceModifier.width(28.dp))
+                        Column(modifier = GlanceModifier.defaultWeight()) {
+                            Text("24h Volume", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
+                            Spacer(modifier = GlanceModifier.height(3.dp))
+                            Text(volumeText, style = TextStyle(color = ColorProvider(White), fontSize = 17.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                        }
                     }
                 }
             }

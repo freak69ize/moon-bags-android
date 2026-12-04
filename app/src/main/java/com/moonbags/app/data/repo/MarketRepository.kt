@@ -894,6 +894,77 @@ class MarketRepository(
             return text
         }
     }
+
+    /** CoinMarketCap chart points and 24h volume. Empty chart means CMC had no series. */
+    fun cmcWidgetFacts(coinId: String): Pair<String, Double> = runCatching {
+        val numeric = cmcNumericId(coinId)
+        if (numeric.isBlank()) return@runCatching "" to 0.0
+        val spark = fetchCmcChart(numeric, "1D").ifBlank { fetchCmcChart(numeric, "7D") }
+        val volume = runCatching { cmcQuoteVolume(numeric) }.getOrDefault(0.0)
+        spark to volume
+    }.getOrDefault("" to 0.0)
+
+    private fun cmcNumericId(coinId: String): String {
+        if (coinId.startsWith("dex")) return ""
+        if (coinId.startsWith("cmc-")) {
+            val numeric = coinId.removePrefix("cmc-")
+            return if (numeric.all { it.isDigit() }) numeric else ""
+        }
+        CmcIds[coinId]?.let { return it.toString() }
+        val body = cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail?slug=$coinId")
+        val id = JSONObject(body).optJSONObject("data")?.optInt("id") ?: 0
+        return if (id > 0) id.toString() else ""
+    }
+
+    private fun cmcQuoteVolume(numericId: String): Double {
+        val body = cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail?id=$numericId")
+        val data = JSONObject(body).optJSONObject("data") ?: return 0.0
+        val direct = listOf("volume24h", "volume24H", "volumeYesterday").firstNotNullOfOrNull { key ->
+            data.optDouble(key).takeIf { it > 0 }
+        }
+        if (direct != null) return direct
+        val stats = data.optJSONObject("statistics")
+        val fromStats = listOf("volume24h", "volume24H", "volumeYesterday").firstNotNullOfOrNull { key ->
+            stats?.optDouble(key)?.takeIf { it > 0 }
+        }
+        if (fromStats != null) return fromStats
+        val quotes = data.optJSONArray("quotes") ?: return 0.0
+        for (index in 0 until quotes.length()) {
+            val row = quotes.optJSONObject(index) ?: continue
+            val value = row.optDouble("volume24h").takeIf { it > 0 }
+                ?: row.optDouble("volume24H").takeIf { it > 0 }
+                ?: row.optJSONObject("quote")?.optJSONObject("USD")?.optDouble("volume_24h")?.takeIf { it > 0 }
+            if (value != null) return value
+        }
+        return 0.0
+    }
+
+    private companion object {
+        val CmcIds = mapOf(
+            "bitcoin" to 1,
+            "ethereum" to 1027,
+            "tether" to 825,
+            "binancecoin" to 1839,
+            "solana" to 5426,
+            "ripple" to 52,
+            "xrp" to 52,
+            "usd-coin" to 3408,
+            "dogecoin" to 74,
+            "cardano" to 2010,
+            "tron" to 1958,
+            "avalanche-2" to 5805,
+            "chainlink" to 1975,
+            "polkadot" to 6636,
+            "shiba-inu" to 5994,
+            "bitcoin-cash" to 1831,
+            "litecoin" to 2,
+            "uniswap" to 7083,
+            "stellar" to 512,
+            "cosmos" to 3794,
+            "polygon-ecosystem-token" to 28321,
+            "matic-network" to 3890,
+        )
+    }
 }
 
 data class CoinStats(
