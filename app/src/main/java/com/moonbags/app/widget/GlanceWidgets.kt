@@ -54,7 +54,6 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import android.graphics.BitmapFactory
-import androidx.glance.layout.defaultWeight
 import com.moonbags.app.MainActivity
 import com.moonbags.app.MoonBagsApp
 import com.moonbags.app.R
