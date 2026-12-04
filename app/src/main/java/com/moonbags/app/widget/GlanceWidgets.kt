@@ -721,7 +721,7 @@ private fun CoinCardLayout(card: CoinCard) {
             .background(ColorProvider(WidgetFill)),
     ) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
-        Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(10.dp)) {
+        Column(modifier = GlanceModifier.fillMaxWidth().padding(10.dp)) {
             Column(modifier = GlanceModifier.fillMaxWidth()) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -770,6 +770,7 @@ private fun CoinCardLayout(card: CoinCard) {
                 }
             }
         }
+        Spacer(modifier = GlanceModifier.defaultWeight())
         if (card.spark.size >= 2) {
             val size = LocalSize.current
             val density = LocalContext.current.resources.displayMetrics.density
@@ -777,13 +778,13 @@ private fun CoinCardLayout(card: CoinCard) {
                 card.spark,
                 card.up,
                 minOf(512, (size.width.value * density).toInt().coerceAtLeast(32)),
-                (32f * density).toInt().coerceAtLeast(24),
+                (48f * density).toInt().coerceIn(40, 240),
                 2f * density,
             )
             Image(
                 provider = ImageProvider(chart),
                 contentDescription = "Sparkline",
-                modifier = GlanceModifier.fillMaxWidth().height(32.dp),
+                modifier = GlanceModifier.fillMaxWidth().height(48.dp),
                 contentScale = ContentScale.FillBounds,
             )
         }
