@@ -167,8 +167,10 @@ object WidgetSnapshots {
         val raw = graph.media.decodeForWidget(config.backgroundPath, 640)
         val tint = runCatching { android.graphics.Color.parseColor(settings.widgetBorder) }.getOrDefault(0xFF3A3842.toInt())
         val background = raw?.let { widgetPlate(it, tint, 0.98f, settings.widgetTint) }
+        val cmcLine = runCatching { parseCmcLine(graph.market.cmcWidgetFacts(config.coinId).first) }.getOrDefault(emptyList())
         return render(config, settings.currency, settings.hideBalances, global, quotes, holdings, background)
             .copy(
+                spark = cmcLine,
                 alpha = 0.98f,
                 tapPackage = settings.tapPackage,
                 acrylic = config.acrylic,
@@ -344,9 +346,15 @@ private fun Bitmap.freeze(): Bitmap {
     return if (software.isMutable) software.copy(Bitmap.Config.ARGB_8888, false) else software
 }
 
-fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int = 120, strokePx: Float = 3.5f): Bitmap {
+private fun parseCmcLine(raw: String?): List<Double> {
+    if (raw.isNullOrBlank()) return emptyList()
+    val points = raw.split(",").mapNotNull { it.toDoubleOrNull() }.filter { it.isFinite() && it > 0.0 }
+    return if (points.size >= 2) points else emptyList()
+}
+
+fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int = 120, strokePx: Float = 3.5f, raw: Boolean = false): Bitmap {
     val bitmap = Bitmap.createBitmap(width.coerceAtLeast(8), height.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
-    val points = smoothSpark(values)
+    val points = if (raw) values.filter { it.isFinite() && it > 0.0 } else smoothSpark(values)
     if (points.size < 2) return bitmap.freeze()
     val min = points.min()
     val max = points.max().let { if (it == min) it + 1 else it }
@@ -359,12 +367,14 @@ fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int
         strokeCap = Paint.Cap.ROUND
     }
     val pad = strokePx + 1f
-    val innerW = (bitmap.width - pad * 2).coerceAtLeast(1f)
-    val innerH = (bitmap.height - pad * 2).coerceAtLeast(1f)
+    val padY = if (raw) strokePx else pad
+    val padX = if (raw) 0f else pad
+    val innerW = (bitmap.width - padX * 2 - 1f).coerceAtLeast(1f)
+    val innerH = (bitmap.height - padY * 2).coerceAtLeast(1f)
     val path = Path()
     points.forEachIndexed { index, value ->
-        val x = pad + index / (points.size - 1f) * innerW
-        val y = pad + ((1f - ((value - min) / (max - min)).toFloat()) * innerH)
+        val x = padX + index / (points.size - 1f) * innerW
+        val y = padY + ((1f - ((value - min) / (max - min)).toFloat()) * innerH)
         if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     Canvas(bitmap).drawPath(path, stroke)
@@ -449,6 +459,22 @@ private fun Chrome(
             Box(modifier = GlanceModifier.fillMaxSize().background(ColorProvider(fill))) {}
         }
         underlay()
+        if (snap.spark.size > 1) {
+            val chart = sparkBitmap(
+                snap.spark,
+                snap.up,
+                widthPx,
+                heightPx,
+                1.5f,
+                raw = true,
+            )
+            Image(
+                provider = ImageProvider(chart),
+                contentDescription = "CoinMarketCap trend",
+                modifier = GlanceModifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds,
+            )
+        }
         Image(provider = ImageProvider(frame), contentDescription = null, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         Column(modifier = GlanceModifier.fillMaxSize().padding(contentPadding)) {
             if (showTitle) {
@@ -516,11 +542,6 @@ class TotalMarketCapWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snap = WidgetSnapshots.load(context, id, WidgetKinds.MCAP)
         provideContent {
-            val size = LocalSize.current
-            val density = LocalContext.current.resources.displayMetrics.density
-            val chartW = minOf(512, (size.width.value * density).toInt().coerceAtLeast(32))
-            val chartH = minOf(512, (size.height.value * density).toInt().coerceAtLeast(32))
-            val chart = sparkBitmap(snap.spark, snap.up, chartW, chartH, 2f)
             val open = launchAction(LocalContext.current, snap.tapPackage)
             Chrome(
                 snap,
@@ -528,16 +549,6 @@ class TotalMarketCapWidget : GlanceAppWidget() {
                 tapBody = false,
                 showRefresh = false,
                 contentPadding = 0.dp,
-                underlay = {
-                    if (snap.spark.size > 1) {
-                        Image(
-                            provider = ImageProvider(chart),
-                            contentDescription = "Market trend",
-                            modifier = GlanceModifier.fillMaxSize(),
-                            contentScale = ContentScale.FillBounds,
-                        )
-                    }
-                },
             ) {
                 Column(modifier = GlanceModifier.fillMaxSize().padding(8.dp)) {
                     Text(
@@ -634,6 +645,7 @@ private data class CoinCard(
     val up: Boolean,
     val cap: String,
     val volume: String,
+    val spark: List<Double>,
 )
 
 private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: WidgetSnap): CoinCard {
@@ -654,6 +666,7 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
         up = snap.up,
         cap = cardDollars(quote?.marketCap ?: 0.0, currency),
         volume = cardDollars(facts, currency),
+        spark = snap.spark,
     )
 }
 
@@ -673,6 +686,24 @@ private fun CoinCardLayout(card: CoinCard) {
             .cornerRadius(18.dp)
             .background(ColorProvider(WidgetFill)),
     ) {
+        if (card.spark.size > 1) {
+            val size = LocalSize.current
+            val density = LocalContext.current.resources.displayMetrics.density
+            val chart = sparkBitmap(
+                card.spark,
+                card.up,
+                minOf(512, (size.width.value * density).toInt().coerceAtLeast(32)),
+                minOf(512, (size.height.value * density).toInt().coerceAtLeast(32)),
+                1.5f,
+                raw = true,
+            )
+            Image(
+                provider = ImageProvider(chart),
+                contentDescription = "CoinMarketCap trend",
+                modifier = GlanceModifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds,
+            )
+        }
         Column(modifier = GlanceModifier.fillMaxSize().padding(10.dp)) {
             Column(modifier = GlanceModifier.fillMaxWidth()) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
