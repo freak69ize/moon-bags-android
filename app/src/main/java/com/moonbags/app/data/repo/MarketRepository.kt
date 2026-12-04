@@ -896,6 +896,9 @@ class MarketRepository(
     }
 
     fun cmcWidgetFacts(coinId: String): Pair<String, Double> = runCatching {
+        if (coinId.startsWith("dex")) {
+            return@runCatching "" to dexVolume(coinId)
+        }
         val numeric = cmcNumericId(coinId)
         if (numeric.isBlank()) return@runCatching "" to 0.0
         val spark = fetchCmcChart(numeric, "1D").ifBlank { fetchCmcChart(numeric, "7D") }
@@ -934,12 +937,12 @@ class MarketRepository(
     private fun cmcQuoteVolume(numericId: String): Double {
         val body = cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail?id=$numericId")
         val data = JSONObject(body).optJSONObject("data") ?: return 0.0
-        val direct = listOf("volume24h", "volume24H", "volumeYesterday").firstNotNullOfOrNull { key ->
+        val direct = listOf("volume24h", "volume24H", "volumeYesterday", "volume").firstNotNullOfOrNull { key ->
             data.optDouble(key).takeIf { it > 0 }
         }
         if (direct != null) return direct
         val stats = data.optJSONObject("statistics")
-        val fromStats = listOf("volume24h", "volume24H", "volumeYesterday").firstNotNullOfOrNull { key ->
+        val fromStats = listOf("volume24h", "volume24H", "volumeYesterday", "volume").firstNotNullOfOrNull { key ->
             stats?.optDouble(key)?.takeIf { it > 0 }
         }
         if (fromStats != null) return fromStats
@@ -952,6 +955,19 @@ class MarketRepository(
             if (value != null) return value
         }
         return 0.0
+    }
+
+    private fun dexVolume(id: String): Double {
+        val address = dexAddress(id)
+        if (address.isBlank()) return 0.0
+        val body = getJson("https://api.dexscreener.com/latest/dex/tokens/$address")
+        val pairs = JSONObject(body).optJSONArray("pairs") ?: return 0.0
+        var best = 0.0
+        for (index in 0 until pairs.length()) {
+            val volume = pairs.optJSONObject(index)?.optJSONObject("volume")?.optDouble("h24") ?: 0.0
+            if (volume > best) best = volume
+        }
+        return best
     }
 
     private companion object {

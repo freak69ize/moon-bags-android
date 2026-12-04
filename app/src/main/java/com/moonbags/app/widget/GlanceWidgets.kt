@@ -53,7 +53,6 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
-import android.graphics.BitmapFactory
 import com.moonbags.app.MainActivity
 import com.moonbags.app.MoonBagsApp
 import com.moonbags.app.R
@@ -626,19 +625,6 @@ class PillWidget : GlanceAppWidget() {
     }
 }
 
-private fun squareLogo(url: String): Bitmap? {
-    val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-    connection.setRequestProperty("User-Agent", "Mozilla/5.0")
-    connection.instanceFollowRedirects = true
-    connection.connectTimeout = 8000
-    connection.readTimeout = 8000
-    val raw = connection.inputStream.use { BitmapFactory.decodeStream(it) } ?: return null
-    val side = minOf(raw.width, raw.height).coerceAtLeast(1)
-    val x = ((raw.width - side) / 2).coerceAtLeast(0)
-    val y = ((raw.height - side) / 2).coerceAtLeast(0)
-    return Bitmap.createBitmap(raw, x, y, side, side)
-}
-
 private data class CoinCard(
     val name: String,
     val price: String,
@@ -646,7 +632,6 @@ private data class CoinCard(
     val up: Boolean,
     val cap: String,
     val volume: String,
-    val logo: Bitmap?,
 )
 
 private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: WidgetSnap): CoinCard {
@@ -660,9 +645,6 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
     val name = quote?.name?.ifBlank { null } ?: snap.title
     val percentNumber = snap.secondary.removePrefix("+").removePrefix("-").removeSuffix("%").toDoubleOrNull()
     val percent = if (percentNumber != null) String.format(java.util.Locale.US, "%.1f%%", kotlin.math.abs(percentNumber)) else snap.secondary.removePrefix("+").removePrefix("-")
-    val logo = graph.market.logoCandidates(coinId, quote?.imageUrl).firstNotNullOfOrNull { url ->
-        runCatching { squareLogo(url) }.getOrNull()
-    }
     return CoinCard(
         name = name,
         price = snap.primary,
@@ -670,7 +652,6 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
         up = snap.up,
         cap = cardDollars(quote?.marketCap ?: 0.0, currency),
         volume = cardDollars(facts.second, currency),
-        logo = logo,
     )
 }
 
@@ -690,63 +671,52 @@ private fun CoinCardLayout(card: CoinCard) {
             .cornerRadius(18.dp)
             .background(ColorProvider(Color(0xFF121212))),
     ) {
-        Column(modifier = GlanceModifier.fillMaxSize().padding(13.dp)) {
-            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                if (card.logo != null) {
+        Column(modifier = GlanceModifier.fillMaxSize().padding(10.dp)) {
+            Column(modifier = GlanceModifier.fillMaxWidth()) {
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        card.name,
+                        modifier = GlanceModifier.defaultWeight(),
+                        style = TextStyle(color = ColorProvider(White), fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                    )
                     Image(
-                        provider = ImageProvider(card.logo),
-                        contentDescription = card.name,
-                        modifier = GlanceModifier.size(48.dp),
-                        contentScale = ContentScale.Crop,
+                        provider = ImageProvider(R.drawable.ic_pencil),
+                        contentDescription = "Edit",
+                        modifier = GlanceModifier.size(18.dp).clickable(open),
+                        colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
+                    )
+                    Spacer(modifier = GlanceModifier.width(12.dp))
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_refresh),
+                        contentDescription = "Refresh",
+                        modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
+                        colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
                     )
                 }
-                Spacer(modifier = GlanceModifier.width(11.dp))
-                Column(modifier = GlanceModifier.defaultWeight()) {
-                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            card.name,
-                            modifier = GlanceModifier.defaultWeight(),
-                            style = TextStyle(color = ColorProvider(White), fontSize = 17.sp, fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                        )
-                        Image(
-                            provider = ImageProvider(R.drawable.ic_pencil),
-                            contentDescription = "Edit",
-                            modifier = GlanceModifier.size(20.dp).clickable(open),
-                            colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
-                        )
-                        Spacer(modifier = GlanceModifier.width(13.dp))
-                        Image(
-                            provider = ImageProvider(R.drawable.ic_refresh),
-                            contentDescription = "Refresh",
-                            modifier = GlanceModifier.size(20.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
-                            colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
-                        )
-                    }
-                    Spacer(modifier = GlanceModifier.height(3.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(card.price, style = TextStyle(color = ColorProvider(White), fontSize = 22.sp, fontWeight = FontWeight.Bold), maxLines = 1)
-                        Spacer(modifier = GlanceModifier.width(8.dp))
-                        Text(
-                            card.percent + if (card.up) " ▲" else " ▼",
-                            style = TextStyle(color = ColorProvider(change), fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                        )
-                    }
+                Spacer(modifier = GlanceModifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(card.price, style = TextStyle(color = ColorProvider(White), fontSize = 18.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    Spacer(modifier = GlanceModifier.width(8.dp))
+                    Text(
+                        card.percent + if (card.up) " ▲" else " ▼",
+                        style = TextStyle(color = ColorProvider(change), fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                        maxLines = 1,
+                    )
                 }
             }
-            Spacer(modifier = GlanceModifier.height(15.dp))
+            Spacer(modifier = GlanceModifier.height(8.dp))
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(modifier = GlanceModifier.defaultWeight()) {
-                    Text("Market Cap", style = TextStyle(color = ColorProvider(muted), fontSize = 13.sp), maxLines = 1)
-                    Spacer(modifier = GlanceModifier.height(3.dp))
-                    Text(card.cap, style = TextStyle(color = ColorProvider(White), fontSize = 17.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    Text("Market Cap", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
+                    Spacer(modifier = GlanceModifier.height(2.dp))
+                    Text(card.cap, style = TextStyle(color = ColorProvider(White), fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                 }
-                Spacer(modifier = GlanceModifier.width(28.dp))
+                Spacer(modifier = GlanceModifier.width(16.dp))
                 Column(modifier = GlanceModifier.defaultWeight()) {
-                    Text("24h Volume", style = TextStyle(color = ColorProvider(muted), fontSize = 13.sp), maxLines = 1)
-                    Spacer(modifier = GlanceModifier.height(3.dp))
-                    Text(card.volume, style = TextStyle(color = ColorProvider(White), fontSize = 17.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    Text("24h Volume", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
+                    Spacer(modifier = GlanceModifier.height(2.dp))
+                    Text(card.volume, style = TextStyle(color = ColorProvider(White), fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                 }
             }
         }
