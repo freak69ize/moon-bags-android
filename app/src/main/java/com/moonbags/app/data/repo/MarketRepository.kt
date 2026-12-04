@@ -895,6 +895,104 @@ class MarketRepository(
         }
     }
 
+    fun geckoSparkline(coinId: String, symbol: String = "", name: String = ""): String {
+        val points = runCatching { geckoCloses(coinId, symbol, name) }.getOrElse { error ->
+            android.util.Log.i("MoonBags", "GeckoTerminal $coinId failed: ${error.message}")
+            emptyList()
+        }
+        android.util.Log.i("MoonBags", "GeckoTerminal $coinId ${symbol.ifBlank { name }} points=${points.size}")
+        return if (points.size < 2) "" else points.joinToString(",")
+    }
+
+    private fun geckoCloses(coinId: String, symbol: String, name: String): List<Double> {
+        val (network, pool) = geckoPool(coinId, symbol, name) ?: return emptyList()
+        val hour = geckoOhlcv("https://api.geckoterminal.com/api/v2/networks/$network/pools/$pool/ohlcv/hour?aggregate=1&limit=168&currency=usd")
+        android.util.Log.i("MoonBags", "GeckoTerminal hour $network/$pool points=${hour.size}")
+        if (hour.size >= 2) return hour
+        val day = geckoOhlcv("https://api.geckoterminal.com/api/v2/networks/$network/pools/$pool/ohlcv/day?aggregate=1&limit=7&currency=usd")
+        android.util.Log.i("MoonBags", "GeckoTerminal day $network/$pool points=${day.size}")
+        return day
+    }
+
+    private fun geckoPool(coinId: String, symbol: String, name: String): Pair<String, String>? {
+        val direct = when {
+            coinId.startsWith("dexsol-") -> "solana" to coinId.removePrefix("dexsol-")
+            coinId.startsWith("dexbase-") -> "base" to coinId.removePrefix("dexbase-")
+            coinId.startsWith("dex-") -> {
+                val rest = coinId.removePrefix("dex-")
+                val network = rest.substringBefore("-")
+                val address = rest.substringAfter("-")
+                if (network.isBlank() || address.isBlank()) null else network to address
+            }
+            else -> null
+        }
+        if (direct != null) {
+            val pool = topTokenPool(direct.first, direct.second) ?: return null
+            return direct.first to pool
+        }
+        val query = symbol.ifBlank { name }.trim()
+        if (query.isBlank()) return null
+        return searchMainPool(query)
+    }
+
+    private fun topTokenPool(network: String, token: String): String? {
+        val body = geckoGet("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$token/pools?page=1")
+        val pool = JSONObject(body).optJSONArray("data")?.optJSONObject(0) ?: return null
+        return poolAddress(pool)
+    }
+
+    private fun searchMainPool(query: String): Pair<String, String>? {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val body = geckoGet("https://api.geckoterminal.com/api/v2/search/pools?query=$encoded")
+        val data = JSONObject(body).optJSONArray("data") ?: return null
+        var best: JSONObject? = null
+        var bestReserve = -1.0
+        for (index in 0 until data.length()) {
+            val row = data.optJSONObject(index) ?: continue
+            val reserve = row.optJSONObject("attributes")?.optString("reserve_in_usd")?.toDoubleOrNull() ?: 0.0
+            if (reserve > bestReserve) {
+                bestReserve = reserve
+                best = row
+            }
+        }
+        val row = best ?: return null
+        val network = row.optString("id").substringBefore("_")
+        val pool = poolAddress(row)
+        if (network.isBlank() || pool.isBlank()) return null
+        return network to pool
+    }
+
+    private fun poolAddress(pool: JSONObject): String {
+        val address = pool.optJSONObject("attributes")?.optString("address").orEmpty()
+        if (address.isNotBlank()) return address
+        return pool.optString("id").substringAfter("_")
+    }
+
+    private fun geckoOhlcv(url: String): List<Double> {
+        val body = geckoGet(url)
+        val list = JSONObject(body).optJSONObject("data")?.optJSONObject("attributes")?.optJSONArray("ohlcv_list") ?: return emptyList()
+        val prices = ArrayList<Double>(list.length())
+        for (index in list.length() - 1 downTo 0) {
+            val close = list.optJSONArray(index)?.optDouble(4) ?: continue
+            if (close.isFinite() && close > 0.0) prices.add(close)
+        }
+        return prices
+    }
+
+    private fun geckoGet(url: String): String {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0")
+            .header("Accept", "application/json;version=20230302")
+            .get()
+            .build()
+        HttpClients.okHttp.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) error("GeckoTerminal ${response.code}")
+            return text
+        }
+    }
+
     fun cmcSparkline(coinId: String, name: String = ""): String {
         val numeric = cmcNumericId(coinId)
         if (numeric.isNotBlank()) {

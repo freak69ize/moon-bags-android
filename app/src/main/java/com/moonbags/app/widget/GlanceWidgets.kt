@@ -168,7 +168,9 @@ object WidgetSnapshots {
         val tint = runCatching { android.graphics.Color.parseColor(settings.widgetBorder) }.getOrDefault(0xFF3A3842.toInt())
         val background = raw?.let { widgetPlate(it, tint, 0.98f, settings.widgetTint) }
         val coin = graph.db.market().quotes().find { it.coinId == config.coinId }
-        val cmcLine = runCatching { parseCmcLine(graph.market.cmcSparkline(config.coinId, coin?.name.orEmpty())) }.getOrDefault(emptyList())
+        val cmcLine = runCatching {
+            parseCmcLine(graph.market.geckoSparkline(config.coinId, coin?.symbol.orEmpty(), coin?.name.orEmpty()))
+        }.getOrDefault(emptyList())
         return render(config, settings.currency, settings.hideBalances, global, quotes, holdings, background)
             .copy(
                 spark = cmcLine,
@@ -663,7 +665,7 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
     val name = quote?.name?.ifBlank { null } ?: snap.title
     val percentNumber = snap.secondary.removePrefix("+").removePrefix("-").removeSuffix("%").toDoubleOrNull()
     val percent = if (percentNumber != null) String.format(java.util.Locale.US, "%.1f%%", kotlin.math.abs(percentNumber)) else snap.secondary.removePrefix("+").removePrefix("-")
-    val spark = if (snap.spark.size > 1) snap.spark else parseCmcLine(runCatching { graph.market.cmcSparkline(coinId, name) }.getOrDefault(""))
+    val spark = if (snap.spark.size > 1) snap.spark else parseCmcLine(runCatching { graph.market.geckoSparkline(coinId, quote?.symbol.orEmpty(), name) }.getOrDefault(""))
     return CoinCard(
         name = name,
         price = snap.primary,
