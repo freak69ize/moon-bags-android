@@ -355,6 +355,38 @@ private fun parseCmcLine(raw: String?): List<Double> {
     return if (points.size >= 2) points else emptyList()
 }
 
+fun testLineBitmap(values: List<Double>, width: Int, height: Int, strokePx: Float): Bitmap {
+    val bitmap = Bitmap.createBitmap(width.coerceAtLeast(8), height.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    val points = values.filter { it.isFinite() && it > 0.0 }
+    if (points.size >= 2) {
+        paint.color = 0xFFFF0000.toInt()
+        paint.strokeWidth = strokePx
+        val min = points.min()
+        val max = points.max().let { if (it == min) it + 1 else it }
+        val top = bitmap.height * 0.62f
+        val bottom = bitmap.height - strokePx
+        val path = Path()
+        points.forEachIndexed { index, value ->
+            val x = index / (points.size - 1f) * (bitmap.width - 1f)
+            val y = top + ((1f - ((value - min) / (max - min)).toFloat()) * (bottom - top))
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        canvas.drawPath(path, paint)
+    } else {
+        paint.color = 0xFF9A9A9A.toInt()
+        paint.strokeWidth = 2f
+        val y = bitmap.height / 2f
+        canvas.drawLine(0f, y, bitmap.width - 1f, y, paint)
+    }
+    return bitmap.freeze()
+}
+
 fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int = 120, strokePx: Float = 3.5f, raw: Boolean = false, fill: Boolean = false): Bitmap {
     val bitmap = Bitmap.createBitmap(width.coerceAtLeast(8), height.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
     val points = if (raw) values.filter { it.isFinite() && it > 0.0 } else smoothSpark(values)
@@ -693,6 +725,25 @@ private fun CoinCardLayout(card: CoinCard) {
             .cornerRadius(18.dp)
             .background(ColorProvider(WidgetFill)),
     ) {
+        if (card.spark.size > 1) {
+            android.util.Log.i("MoonBags", "widget draw red spark points=${card.spark.size}")
+        } else {
+            android.util.Log.i("MoonBags", "widget draw gray fallback points=${card.spark.size}")
+        }
+        val size = LocalSize.current
+        val density = LocalContext.current.resources.displayMetrics.density
+        val chart = testLineBitmap(
+            card.spark,
+            minOf(512, (size.width.value * density).toInt().coerceAtLeast(32)),
+            minOf(512, (size.height.value * density).toInt().coerceAtLeast(32)),
+            3f * density,
+        )
+        Image(
+            provider = ImageProvider(chart),
+            contentDescription = "Sparkline test",
+            modifier = GlanceModifier.fillMaxSize(),
+            contentScale = ContentScale.FillBounds,
+        )
         Column(modifier = GlanceModifier.fillMaxSize()) {
         Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(10.dp)) {
             Column(modifier = GlanceModifier.fillMaxWidth()) {
@@ -742,24 +793,6 @@ private fun CoinCardLayout(card: CoinCard) {
                     Text(card.volume, style = TextStyle(color = ColorProvider(White), fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                 }
             }
-        }
-        if (card.spark.size > 1) {
-            val size = LocalSize.current
-            val density = LocalContext.current.resources.displayMetrics.density
-            val chart = sparkBitmap(
-                card.spark,
-                card.up,
-                minOf(512, (size.width.value * density).toInt().coerceAtLeast(32)),
-                (22f * density).toInt().coerceAtLeast(24),
-                2f,
-                fill = true,
-            )
-            Image(
-                provider = ImageProvider(chart),
-                contentDescription = "7 day trend",
-                modifier = GlanceModifier.fillMaxWidth().height(22.dp),
-                contentScale = ContentScale.FillBounds,
-            )
         }
         }
     }

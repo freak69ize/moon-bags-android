@@ -896,21 +896,30 @@ class MarketRepository(
     }
 
     fun geckoSparkline(coinId: String, symbol: String = "", name: String = ""): String {
+        android.util.Log.i("MoonBags", "GeckoTerminal start coin=$coinId symbol=$symbol name=$name")
         val points = runCatching { geckoCloses(coinId, symbol, name) }.getOrElse { error ->
-            android.util.Log.i("MoonBags", "GeckoTerminal $coinId failed: ${error.message}")
+            android.util.Log.i("MoonBags", "GeckoTerminal failed coin=$coinId error=${error.message}")
             emptyList()
         }
-        android.util.Log.i("MoonBags", "GeckoTerminal $coinId ${symbol.ifBlank { name }} points=${points.size}")
+        android.util.Log.i("MoonBags", "GeckoTerminal done coin=$coinId points=${points.size}")
         return if (points.size < 2) "" else points.joinToString(",")
     }
 
     private fun geckoCloses(coinId: String, symbol: String, name: String): List<Double> {
-        val (network, pool) = geckoPool(coinId, symbol, name) ?: return emptyList()
-        val hour = geckoOhlcv("https://api.geckoterminal.com/api/v2/networks/$network/pools/$pool/ohlcv/hour?aggregate=1&limit=168&currency=usd")
-        android.util.Log.i("MoonBags", "GeckoTerminal hour $network/$pool points=${hour.size}")
+        val found = geckoPool(coinId, symbol, name)
+        if (found == null) {
+            android.util.Log.i("MoonBags", "GeckoTerminal no pool coin=$coinId symbol=$symbol name=$name")
+            return emptyList()
+        }
+        val (network, pool) = found
+        android.util.Log.i("MoonBags", "GeckoTerminal network=$network pool=$pool")
+        val hourUrl = "https://api.geckoterminal.com/api/v2/networks/$network/pools/$pool/ohlcv/hour?aggregate=1&limit=168&currency=usd"
+        val hour = geckoOhlcv(hourUrl)
+        android.util.Log.i("MoonBags", "GeckoTerminal hour points=${hour.size}")
         if (hour.size >= 2) return hour
-        val day = geckoOhlcv("https://api.geckoterminal.com/api/v2/networks/$network/pools/$pool/ohlcv/day?aggregate=1&limit=7&currency=usd")
-        android.util.Log.i("MoonBags", "GeckoTerminal day $network/$pool points=${day.size}")
+        val dayUrl = "https://api.geckoterminal.com/api/v2/networks/$network/pools/$pool/ohlcv/day?aggregate=1&limit=7&currency=usd"
+        val day = geckoOhlcv(dayUrl)
+        android.util.Log.i("MoonBags", "GeckoTerminal day points=${day.size}")
         return day
     }
 
@@ -936,14 +945,20 @@ class MarketRepository(
     }
 
     private fun topTokenPool(network: String, token: String): String? {
-        val body = geckoGet("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$token/pools?page=1")
+        val url = "https://api.geckoterminal.com/api/v2/networks/$network/tokens/$token/pools?page=1"
+        android.util.Log.i("MoonBags", "GeckoTerminal pool lookup network=$network token=$token")
+        val body = geckoGet(url)
         val pool = JSONObject(body).optJSONArray("data")?.optJSONObject(0) ?: return null
-        return poolAddress(pool)
+        val address = poolAddress(pool)
+        android.util.Log.i("MoonBags", "GeckoTerminal pool address=$address")
+        return address.ifBlank { null }
     }
 
     private fun searchMainPool(query: String): Pair<String, String>? {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val body = geckoGet("https://api.geckoterminal.com/api/v2/search/pools?query=$encoded")
+        val url = "https://api.geckoterminal.com/api/v2/search/pools?query=$encoded"
+        android.util.Log.i("MoonBags", "GeckoTerminal search query=$query")
+        val body = geckoGet(url)
         val data = JSONObject(body).optJSONArray("data") ?: return null
         var best: JSONObject? = null
         var bestReserve = -1.0
@@ -958,6 +973,7 @@ class MarketRepository(
         val row = best ?: return null
         val network = row.optString("id").substringBefore("_")
         val pool = poolAddress(row)
+        android.util.Log.i("MoonBags", "GeckoTerminal search network=$network pool=$pool reserve=$bestReserve")
         if (network.isBlank() || pool.isBlank()) return null
         return network to pool
     }
@@ -980,6 +996,7 @@ class MarketRepository(
     }
 
     private fun geckoGet(url: String): String {
+        android.util.Log.i("MoonBags", "GeckoTerminal URL $url")
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0")
@@ -988,7 +1005,11 @@ class MarketRepository(
             .build()
         HttpClients.okHttp.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) error("GeckoTerminal ${response.code}")
+            android.util.Log.i("MoonBags", "GeckoTerminal HTTP ${response.code} bytes=${text.length}")
+            if (!response.isSuccessful) {
+                android.util.Log.i("MoonBags", "GeckoTerminal error body ${text.take(500)}")
+                error("GeckoTerminal ${response.code}")
+            }
             return text
         }
     }
