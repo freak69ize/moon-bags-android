@@ -895,7 +895,6 @@ class MarketRepository(
         }
     }
 
-    /** CoinMarketCap chart points and 24h volume. Empty chart means CMC had no series. */
     fun cmcWidgetFacts(coinId: String): Pair<String, Double> = runCatching {
         val numeric = cmcNumericId(coinId)
         if (numeric.isBlank()) return@runCatching "" to 0.0
@@ -903,6 +902,22 @@ class MarketRepository(
         val volume = runCatching { cmcQuoteVolume(numeric) }.getOrDefault(0.0)
         spark to volume
     }.getOrDefault("" to 0.0)
+
+    fun logoCandidates(coinId: String, imageUrl: String?): List<String> {
+        val urls = linkedSetOf<String>()
+        if (!imageUrl.isNullOrBlank()) {
+            when {
+                imageUrl.startsWith("http") -> urls += imageUrl
+                imageUrl.startsWith("//") -> urls += "https:$imageUrl"
+            }
+        }
+        if (coinId.startsWith("cmc-")) {
+            val numeric = coinId.removePrefix("cmc-")
+            if (numeric.all { it.isDigit() }) urls += "https://s2.coinmarketcap.com/static/img/coins/128x128/$numeric.png"
+        }
+        CmcIds[coinId]?.let { urls += "https://s2.coinmarketcap.com/static/img/coins/128x128/$it.png" }
+        return urls.toList()
+    }
 
     private fun cmcNumericId(coinId: String): String {
         if (coinId.startsWith("dex")) return ""
