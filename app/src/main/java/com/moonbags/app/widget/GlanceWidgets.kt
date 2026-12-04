@@ -167,8 +167,8 @@ object WidgetSnapshots {
         val raw = graph.media.decodeForWidget(config.backgroundPath, 640)
         val tint = runCatching { android.graphics.Color.parseColor(settings.widgetBorder) }.getOrDefault(0xFF3A3842.toInt())
         val background = raw?.let { widgetPlate(it, tint, 0.98f, settings.widgetTint) }
-        val coinName = quotes.find { it.coinId == config.coinId }?.name.orEmpty()
-        val cmcLine = runCatching { parseCmcLine(graph.market.cmcSparkline(config.coinId, coinName)) }.getOrDefault(emptyList())
+        val coin = graph.db.market().quotes().find { it.coinId == config.coinId }
+        val cmcLine = runCatching { parseCmcLine(graph.market.cmcSparkline(config.coinId, coin?.name.orEmpty())) }.getOrDefault(emptyList())
         return render(config, settings.currency, settings.hideBalances, global, quotes, holdings, background)
             .copy(
                 spark = cmcLine,
@@ -353,7 +353,7 @@ private fun parseCmcLine(raw: String?): List<Double> {
     return if (points.size >= 2) points else emptyList()
 }
 
-fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int = 120, strokePx: Float = 3.5f, raw: Boolean = false): Bitmap {
+fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int = 120, strokePx: Float = 3.5f, raw: Boolean = false, fill: Boolean = false): Bitmap {
     val bitmap = Bitmap.createBitmap(width.coerceAtLeast(8), height.coerceAtLeast(8), Bitmap.Config.ARGB_8888)
     val points = if (raw) values.filter { it.isFinite() && it > 0.0 } else smoothSpark(values)
     if (points.size < 2) return bitmap.freeze()
@@ -368,10 +368,11 @@ fun sparkBitmap(values: List<Double>, up: Boolean, width: Int = 280, height: Int
         strokeCap = Paint.Cap.ROUND
     }
     val pad = strokePx + 1f
-    val padY = if (raw) 0f else pad
-    val padX = if (raw) 0f else pad
-    val top = if (raw) bitmap.height * 0.58f else padY
-    val bottom = if (raw) bitmap.height - 1f else bitmap.height - padY
+    val padX = if (raw || fill) 0f else pad
+    val padY = if (fill) strokePx else if (raw) 0f else pad
+    val band = if (raw && !fill) minOf(bitmap.height * 0.22f, 28f).coerceAtLeast(16f) else bitmap.height - padY * 2
+    val top = if (raw && !fill) bitmap.height - band else padY
+    val bottom = if (raw && !fill) (bitmap.height - 1f) else bitmap.height - padY
     val innerW = (bitmap.width - padX * 2 - 1f).coerceAtLeast(1f)
     val innerH = (bottom - top).coerceAtLeast(1f)
     val path = Path()
@@ -662,6 +663,7 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
     val name = quote?.name?.ifBlank { null } ?: snap.title
     val percentNumber = snap.secondary.removePrefix("+").removePrefix("-").removeSuffix("%").toDoubleOrNull()
     val percent = if (percentNumber != null) String.format(java.util.Locale.US, "%.1f%%", kotlin.math.abs(percentNumber)) else snap.secondary.removePrefix("+").removePrefix("-")
+    val spark = if (snap.spark.size > 1) snap.spark else parseCmcLine(runCatching { graph.market.cmcSparkline(coinId, name) }.getOrDefault(""))
     return CoinCard(
         name = name,
         price = snap.primary,
@@ -669,7 +671,7 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
         up = snap.up,
         cap = cardDollars(quote?.marketCap ?: 0.0, currency),
         volume = cardDollars(facts, currency),
-        spark = snap.spark,
+        spark = spark,
     )
 }
 
@@ -689,25 +691,8 @@ private fun CoinCardLayout(card: CoinCard) {
             .cornerRadius(18.dp)
             .background(ColorProvider(WidgetFill)),
     ) {
-        if (card.spark.size > 1) {
-            val size = LocalSize.current
-            val density = LocalContext.current.resources.displayMetrics.density
-            val chart = sparkBitmap(
-                card.spark,
-                card.up,
-                minOf(512, (size.width.value * density).toInt().coerceAtLeast(32)),
-                minOf(512, (size.height.value * density).toInt().coerceAtLeast(32)),
-                1.5f,
-                raw = true,
-            )
-            Image(
-                provider = ImageProvider(chart),
-                contentDescription = "CoinMarketCap trend",
-                modifier = GlanceModifier.fillMaxSize(),
-                contentScale = ContentScale.FillBounds,
-            )
-        }
-        Column(modifier = GlanceModifier.fillMaxSize().padding(10.dp)) {
+        Column(modifier = GlanceModifier.fillMaxSize()) {
+        Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight().padding(10.dp)) {
             Column(modifier = GlanceModifier.fillMaxWidth()) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -755,6 +740,25 @@ private fun CoinCardLayout(card: CoinCard) {
                     Text(card.volume, style = TextStyle(color = ColorProvider(White), fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                 }
             }
+        }
+        if (card.spark.size > 1) {
+            val size = LocalSize.current
+            val density = LocalContext.current.resources.displayMetrics.density
+            val chart = sparkBitmap(
+                card.spark,
+                card.up,
+                minOf(512, (size.width.value * density).toInt().coerceAtLeast(32)),
+                (22f * density).toInt().coerceAtLeast(24),
+                2f,
+                fill = true,
+            )
+            Image(
+                provider = ImageProvider(chart),
+                contentDescription = "7 day trend",
+                modifier = GlanceModifier.fillMaxWidth().height(22.dp),
+                contentScale = ContentScale.FillBounds,
+            )
+        }
         }
     }
 }
