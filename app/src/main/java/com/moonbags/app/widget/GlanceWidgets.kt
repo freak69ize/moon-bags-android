@@ -641,7 +641,7 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
     val coinId = graph.db.widgets().get(appWidgetId)?.coinId?.takeIf { it.isNotBlank() } ?: savedCoin ?: "bitcoin"
     val quote = graph.db.market().quotes().find { it.coinId == coinId }
     val currency = quote?.currency?.ifBlank { "usd" } ?: "usd"
-    val facts = runCatching { graph.market.cmcWidgetFacts(coinId) }.getOrDefault("" to 0.0)
+    val facts = runCatching { graph.market.widgetVolume(coinId, quote?.symbol.orEmpty(), quote?.name.orEmpty()) }.getOrDefault(0.0)
     val name = quote?.name?.ifBlank { null } ?: snap.title
     val percentNumber = snap.secondary.removePrefix("+").removePrefix("-").removeSuffix("%").toDoubleOrNull()
     val percent = if (percentNumber != null) String.format(java.util.Locale.US, "%.1f%%", kotlin.math.abs(percentNumber)) else snap.secondary.removePrefix("+").removePrefix("-")
@@ -651,7 +651,7 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
         percent = percent,
         up = snap.up,
         cap = cardDollars(quote?.marketCap ?: 0.0, currency),
-        volume = cardDollars(facts.second, currency),
+        volume = cardDollars(facts, currency),
     )
 }
 
@@ -710,7 +710,7 @@ private fun CoinCardLayout(card: CoinCard) {
                 Column(modifier = GlanceModifier.defaultWeight()) {
                     Text("Market Cap", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
                     Spacer(modifier = GlanceModifier.height(2.dp))
-                    Text(card.cap, style = TextStyle(color = ColorProvider(White), fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                    Text(card.cap, style = TextStyle(color = ColorProvider(White), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                 }
                 Spacer(modifier = GlanceModifier.width(16.dp))
                 Column(modifier = GlanceModifier.defaultWeight()) {

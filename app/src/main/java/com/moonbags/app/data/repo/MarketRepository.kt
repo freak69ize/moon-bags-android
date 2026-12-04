@@ -895,6 +895,12 @@ class MarketRepository(
         }
     }
 
+    fun widgetVolume(coinId: String, symbol: String, name: String): Double {
+        val listed = runCatching { cmcWidgetFacts(coinId).second }.getOrDefault(0.0)
+        if (listed > 0.0) return listed
+        return runCatching { dexVolumeByName(symbol, name) }.getOrDefault(0.0)
+    }
+
     fun cmcWidgetFacts(coinId: String): Pair<String, Double> = runCatching {
         if (coinId.startsWith("dex")) {
             return@runCatching "" to dexVolume(coinId)
@@ -961,13 +967,45 @@ class MarketRepository(
         val address = dexAddress(id)
         if (address.isBlank()) return 0.0
         val body = getJson("https://api.dexscreener.com/latest/dex/tokens/$address")
-        val pairs = JSONObject(body).optJSONArray("pairs") ?: return 0.0
+        return bestPairVolume(JSONObject(body).optJSONArray("pairs"), "", "")
+    }
+
+    private fun dexVolumeByName(symbol: String, name: String): Double {
+        val query = symbol.ifBlank { name }.trim()
+        if (query.isBlank()) return 0.0
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val body = getJson("https://api.dexscreener.com/latest/dex/search?q=$encoded")
+        return bestPairVolume(JSONObject(body).optJSONArray("pairs"), symbol, name)
+    }
+
+    private fun bestPairVolume(pairs: org.json.JSONArray?, symbol: String, name: String): Double {
+        if (pairs == null) return 0.0
         var best = 0.0
         for (index in 0 until pairs.length()) {
-            val volume = pairs.optJSONObject(index)?.optJSONObject("volume")?.optDouble("h24") ?: 0.0
+            val pair = pairs.optJSONObject(index) ?: continue
+            if (symbol.isNotBlank() || name.isNotBlank()) {
+                val base = pair.optJSONObject("baseToken")
+                val pairSymbol = base?.optString("symbol").orEmpty()
+                val pairName = base?.optString("name").orEmpty()
+                val symbolHit = symbol.isNotBlank() && pairSymbol.equals(symbol, true)
+                val nameHit = name.isNotBlank() && pairName.equals(name, true)
+                if (!symbolHit && !nameHit) continue
+            }
+            val volume = jsonAmount(pair.optJSONObject("volume"), "h24")
             if (volume > best) best = volume
         }
         return best
+    }
+
+    private fun jsonAmount(obj: org.json.JSONObject?, key: String): Double {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return 0.0
+        val raw = obj.opt(key)
+        val value = when (raw) {
+            is Number -> raw.toDouble()
+            is String -> raw.toDoubleOrNull() ?: 0.0
+            else -> 0.0
+        }
+        return if (value.isFinite() && value > 0.0) value else 0.0
     }
 
     private companion object {
