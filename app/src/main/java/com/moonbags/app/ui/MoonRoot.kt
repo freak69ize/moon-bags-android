@@ -1156,9 +1156,6 @@ private fun StudioPage(state: DeskState, vm: MoonViewModel) {
         Text("Tint background", color = Color.White)
         Switch(checked = settings.widgetTint, onCheckedChange = { checked -> tap { vm.patch { it.copy(widgetTint = checked) } } })
     }
-    ThinSlider("Transparency", (1f - settings.widgetAlpha) * 100f, 0f..100f, slider, sub) { value ->
-        vm.patch { it.copy(widgetAlpha = (1f - value / 100f).coerceIn(0f, 1f)) }
-    }
     ThinSlider("Corner roundness", settings.radiusDp.toFloat(), 0f..36f, slider, sub) { value ->
         vm.patch { it.copy(radiusDp = value.toInt().coerceIn(0, 36)) }
     }
@@ -1174,7 +1171,7 @@ private fun StudioPage(state: DeskState, vm: MoonViewModel) {
             pickingApp = false
         })
     }
-    Text("PNG only. The picture and transparency update the home screen widgets.", color = Color(0xFF8E8E93), fontSize = 12.sp)
+    Text("PNG only. The picture updates the home screen widgets.", color = Color(0xFF8E8E93), fontSize = 12.sp)
     val target = state.widgets.firstOrNull()
     if (target != null) {
         if (!target.backgroundPath.isNullOrBlank()) {
@@ -1240,7 +1237,7 @@ private fun opaque(hex: String): String {
 @Composable
 private fun WidgetPreview(settings: UserSettings, config: WidgetConfigEntity?, snap: WidgetSnap) {
     val shape = RoundedCornerShape(settings.radiusDp.dp)
-    val alpha = settings.widgetAlpha
+    val alpha = 0.98f
     val border = parseHex(settings.widgetBorder)
     val fill = parseHex(settings.widgetFill)
     Box(Modifier.fillMaxWidth().height(168.dp)) {
@@ -1256,11 +1253,12 @@ private fun WidgetPreview(settings: UserSettings, config: WidgetConfigEntity?, s
                 if (settings.widgetTint) {
                     Box(Modifier.matchParentSize().background(border.copy(alpha = 0.45f * alpha)))
                 }
-            } else if (config?.acrylic == true && alpha > 0.004f) {
+            } else if (config?.acrylic == true) {
                 val argb = android.graphics.Color.HSVToColor((alpha * 255).toInt(), floatArrayOf(config.acrylicHue, config.acrylicSat.coerceIn(0f, 1f), config.acrylicLight.coerceIn(0f, 1f)))
                 Box(Modifier.matchParentSize().background(Color(argb)))
-            } else if (alpha > 0.004f && fill.alpha > 0.004f) {
-                Box(Modifier.matchParentSize().background(fill.copy(alpha = alpha)))
+            } else {
+                val base = if (fill.alpha > 0.004f) fill else Color(0xFF121212)
+                Box(Modifier.matchParentSize().background(base.copy(alpha = alpha)))
             }
         }
         Box(Modifier.matchParentSize().border(settings.widgetStrokeDp.coerceIn(0.5f, 8f).dp, border, shape))
@@ -1460,18 +1458,12 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
             SettingPanel(settings.menuAlpha) {
                 ToneControl("Cards", settings.cardColor) { value -> vm.patch { it.copy(cardColor = value) } }
                 ToneControl("Divider", settings.menuLine) { value -> vm.patch { it.copy(menuLine = value) } }
-                ThinSlider("Transparency", (1f - settings.menuAlpha) * 100f, 0f..80f, slider, sub) { value ->
-                    vm.patch { it.copy(menuAlpha = (1f - value / 100f).coerceIn(0.2f, 1f)) }
-                }
             }
         }
         if (menu == "theme-search") {
             SettingPanel(settings.menuAlpha) {
                 ToneControl("Search pill", settings.searchPillColor) { value -> vm.patch { it.copy(searchPillColor = value) } }
                 ToneControl("Search bar", settings.searchBarColor) { value -> vm.patch { it.copy(searchBarColor = value) } }
-                ThinSlider("Search bar transparency", (1f - settings.searchBarAlpha) * 100f, 0f..85f, slider, sub) { value ->
-                    vm.patch { it.copy(searchBarAlpha = (1f - value / 100f).coerceIn(0.15f, 1f)) }
-                }
                 ThinSlider("Pill border", settings.pillBorderAlpha * 100f, 0f..80f, slider, sub) { value ->
                     vm.patch { it.copy(pillBorderAlpha = (value / 100f).coerceIn(0f, 0.8f)) }
                 }
@@ -1482,9 +1474,6 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
                 MediaPick("Settings background") { uri -> vm.importMedia(uri, "settings") { current, path -> current.copy(settingsPath = path) } }
                 if (!settings.settingsPath.isNullOrBlank()) {
                     TextButton(onClick = { vm.patch { it.copy(settingsPath = null) } }) { Text("Remove background", color = Color.White) }
-                }
-                ThinSlider("Transparency", settings.settingsDim * 100f, 5f..85f, slider, sub) { value ->
-                    vm.patch { it.copy(settingsDim = (value / 100f).coerceIn(0.05f, 0.85f)) }
                 }
             }
         }

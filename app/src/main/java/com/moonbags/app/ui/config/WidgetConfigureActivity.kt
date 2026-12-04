@@ -94,7 +94,6 @@ private fun ConfigureForm(appWidgetId: Int, kind: String, onDone: (Boolean) -> U
     }
     var showPrice by remember { mutableStateOf(kind == WidgetKinds.PILL || kind == WidgetKinds.SPARK || kind == WidgetKinds.SPARK_BAR) }
     var scrim by remember { mutableFloatStateOf(0.55f) }
-    var alpha by remember { mutableFloatStateOf(0.7f) }
     var path by remember { mutableStateOf<String?>(null) }
     val savedRadius by produceState(22) { value = graph.settings.flow.first().radiusDp }
     var radius by remember(savedRadius) { mutableFloatStateOf(savedRadius.toFloat()) }
@@ -147,9 +146,6 @@ private fun ConfigureForm(appWidgetId: Int, kind: String, onDone: (Boolean) -> U
                 Switch(checked = showPrice, onCheckedChange = { showPrice = it })
             }
         }
-        Text("Transparency", color = Color.White, style = MaterialTheme.typography.titleMedium)
-        Text("How see-through the widget is, including a background picture. ${((1f - alpha) * 100).toInt()}%", color = Color.White)
-        Slider(value = 1f - alpha, onValueChange = { alpha = (1f - it).coerceIn(0f, 1f) }, valueRange = 0f..1f, colors = sliderColors)
         Text("Scrim ${(scrim * 100).toInt()}%", color = Color.White)
         Slider(value = scrim, onValueChange = { scrim = it }, valueRange = 0f..0.9f, colors = sliderColors)
         Text("Corner roundness ${radius.toInt()}", color = Color.White)
@@ -193,7 +189,7 @@ private fun ConfigureForm(appWidgetId: Int, kind: String, onDone: (Boolean) -> U
                             backgroundPath = path,
                             scrim = scrim,
                             hidden = false,
-                            alpha = alpha,
+                            alpha = 0.98f,
                         ),
                     )
                     kotlinx.coroutines.delay(300)

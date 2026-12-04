@@ -110,6 +110,7 @@ data class WidgetSnap(
     val strokeDp: Float = 2f,
 )
 
+private val WidgetFill = Color(0xFF121212).copy(alpha = 0.98f)
 private val Paper = Color(0xFFEFE8DC)
 private val White = Color(0xFFFFFFFF)
 private val Ink = Color(0xFF1D1B20)
@@ -165,10 +166,10 @@ object WidgetSnapshots {
         val holdings = graph.db.holdings().all()
         val raw = graph.media.decodeForWidget(config.backgroundPath, 640)
         val tint = runCatching { android.graphics.Color.parseColor(settings.widgetBorder) }.getOrDefault(0xFF3A3842.toInt())
-        val background = if (raw == null || settings.widgetAlpha <= 0.004f) null else widgetPlate(raw, tint, settings.widgetAlpha, settings.widgetTint)
+        val background = raw?.let { widgetPlate(it, tint, 0.98f, settings.widgetTint) }
         return render(config, settings.currency, settings.hideBalances, global, quotes, holdings, background)
             .copy(
-                alpha = settings.widgetAlpha,
+                alpha = 0.98f,
                 tapPackage = settings.tapPackage,
                 acrylic = config.acrylic,
                 acrylicHue = config.acrylicHue,
@@ -441,10 +442,11 @@ private fun Chrome(
     ) {
         if (plate != null) {
             Image(provider = ImageProvider(plate), contentDescription = null, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-        } else if (snap.acrylic && snap.alpha > 0.004f) {
-            Box(modifier = GlanceModifier.fillMaxSize().background(ColorProvider(acrylicColor(snap.acrylicHue, snap.acrylicSat, snap.acrylicLight, snap.alpha)))) {}
-        } else if (snap.alpha > 0.004f && snap.fill.alpha > 0.004f) {
-            Box(modifier = GlanceModifier.fillMaxSize().background(ColorProvider(snap.fill.copy(alpha = snap.alpha)))) {}
+        } else if (snap.acrylic) {
+            Box(modifier = GlanceModifier.fillMaxSize().background(ColorProvider(acrylicColor(snap.acrylicHue, snap.acrylicSat, snap.acrylicLight, 0.98f)))) {}
+        } else {
+            val fill = if (snap.fill.alpha > 0.004f) snap.fill.copy(alpha = 0.98f) else WidgetFill
+            Box(modifier = GlanceModifier.fillMaxSize().background(ColorProvider(fill))) {}
         }
         underlay()
         Image(provider = ImageProvider(frame), contentDescription = null, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
@@ -669,7 +671,7 @@ private fun CoinCardLayout(card: CoinCard) {
         modifier = GlanceModifier
             .fillMaxSize()
             .cornerRadius(18.dp)
-            .background(ColorProvider(Color(0xFF121212))),
+            .background(ColorProvider(WidgetFill)),
     ) {
         Column(modifier = GlanceModifier.fillMaxSize().padding(10.dp)) {
             Column(modifier = GlanceModifier.fillMaxWidth()) {
