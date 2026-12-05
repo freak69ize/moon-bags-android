@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
                     .build()
             }
             CompositionLocalProvider(LocalImageLoader provides loader) {
-                MoonRoot(vm)
+                MoonRoot(vm, openWidgets = intent?.getBooleanExtra("open_widgets", false) == true)
             }
         }
     }

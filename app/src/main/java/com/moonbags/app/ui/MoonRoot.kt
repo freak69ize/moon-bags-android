@@ -156,7 +156,7 @@ private fun BouncyOverlay(opaque: Boolean, onDismissed: () -> Unit, content: @Co
 }
 
 @Composable
-fun MoonRoot(vm: MoonViewModel) {
+fun MoonRoot(vm: MoonViewModel, openWidgets: Boolean = false) {
     val state by vm.state.collectAsStateWithLifecycle()
     var splash by remember { mutableStateOf(true) }
     MoonTheme(state.settings.theme) {
@@ -168,7 +168,7 @@ fun MoonRoot(vm: MoonViewModel) {
             }
             return@MoonTheme
         }
-        var page by remember { mutableStateOf(Page.Tape) }
+        var page by remember { mutableStateOf(if (openWidgets) Page.Widgets else Page.Tape) }
         var menu by remember { mutableStateOf("home") }
         BackHandler(enabled = page != Page.Tape) {
             when (page) {

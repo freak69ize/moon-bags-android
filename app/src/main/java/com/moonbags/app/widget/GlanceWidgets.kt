@@ -574,39 +574,95 @@ class TotalMarketCapWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snap = WidgetSnapshots.load(context, id, WidgetKinds.MCAP)
+        val graph = (context.applicationContext as MoonBagsApp).graph
+        val settings = graph.settings.flow.first()
+        val spots = runCatching {
+            graph.market.freshCmc(settings.currency, listOf("BTC" to "bitcoin", "XRP" to "ripple"))
+        }.getOrDefault(emptyMap())
+        val stored = graph.db.market().quotes()
+        val btc = spots["BTC"]?.first?.takeIf { it > 0.0 }
+            ?: stored.find { it.symbol.equals("BTC", true) }?.price
+            ?: 0.0
+        val xrp = spots["XRP"]?.first?.takeIf { it > 0.0 }
+            ?: stored.find { it.symbol.equals("XRP", true) }?.price
+            ?: 0.0
+        val percentNumber = snap.secondary.removePrefix("+").removePrefix("-").removeSuffix("%").trim().toDoubleOrNull()
+        val percent = if (percentNumber != null) {
+            String.format(java.util.Locale.US, "%.1f%%", kotlin.math.abs(percentNumber))
+        } else {
+            snap.secondary.removePrefix("+").removePrefix("-")
+        }
         provideContent {
-            val open = launchAction(LocalContext.current, snap.tapPackage)
-            Chrome(
-                snap,
-                showTitle = false,
-                tapBody = false,
-                showRefresh = false,
-                contentPadding = 0.dp,
-            ) {
-                Column(modifier = GlanceModifier.fillMaxSize().padding(8.dp)) {
-                    Text(
-                        snap.primary,
-                        modifier = if (open != null) GlanceModifier.clickable(open) else GlanceModifier,
-                        style = TextStyle(color = ColorProvider(Paper), fontSize = 14.4.sp, fontWeight = FontWeight.Bold),
-                        maxLines = 1,
-                    )
-                    Text(
-                        snap.secondary,
-                        modifier = if (open != null) GlanceModifier.clickable(open) else GlanceModifier,
-                        style = TextStyle(color = ColorProvider(if (snap.up) UpColor else DownColor), fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = GlanceModifier.defaultWeight())
-                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(snap.refreshNote, style = TextStyle(color = ColorProvider(Color(0xFFEFE8DC).copy(alpha = 0.65f)), fontSize = 8.sp))
-                        Spacer(modifier = GlanceModifier.defaultWeight())
-                        Image(
-                            provider = ImageProvider(R.drawable.ic_refresh),
-                            contentDescription = "Refresh",
-                            modifier = GlanceModifier.size(14.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
-                            colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(Color(0xFFE8E6E6).copy(alpha = 0.65f))),
-                        )
-                    }
+            MarketCapCard(
+                cap = snap.primary,
+                percent = percent,
+                up = snap.up,
+                bitcoin = if (btc > 0.0) cmcSpot(btc, settings.currency) else "—",
+                xrp = if (xrp > 0.0) cmcSpot(xrp, settings.currency) else "—",
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarketCapCard(cap: String, percent: String, up: Boolean, bitcoin: String, xrp: String) {
+    val settings = actionStartActivity(
+        Intent(LocalContext.current, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("open_widgets", true),
+    )
+    val muted = Color(0xFF9A9A9A)
+    val change = Color(if (up) 0xFF3DDC84 else 0xFFFF3B30)
+    Box(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .cornerRadius(18.dp)
+            .background(ColorProvider(WidgetFill)),
+    ) {
+        Column(modifier = GlanceModifier.fillMaxSize().padding(10.dp)) {
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Moon Bags",
+                    modifier = GlanceModifier.defaultWeight(),
+                    style = TextStyle(color = ColorProvider(White), fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                )
+                Image(
+                    provider = ImageProvider(R.drawable.ic_refresh),
+                    contentDescription = "Refresh",
+                    modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
+                    colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
+                )
+                Spacer(modifier = GlanceModifier.width(12.dp))
+                Image(
+                    provider = ImageProvider(R.drawable.ic_more),
+                    contentDescription = "Widget settings",
+                    modifier = GlanceModifier.size(18.dp).clickable(settings),
+                    colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
+                )
+            }
+            Spacer(modifier = GlanceModifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(cap, style = TextStyle(color = ColorProvider(White), fontSize = 18.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                Spacer(modifier = GlanceModifier.width(8.dp))
+                Text(
+                    percent + if (up) " ▲" else " ▼",
+                    style = TextStyle(color = ColorProvider(change), fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                )
+            }
+            Spacer(modifier = GlanceModifier.height(8.dp))
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    Text("BITCOIN", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
+                    Spacer(modifier = GlanceModifier.height(2.dp))
+                    Text(bitcoin, style = TextStyle(color = ColorProvider(White), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                }
+                Spacer(modifier = GlanceModifier.width(16.dp))
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    Text("XRP", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
+                    Spacer(modifier = GlanceModifier.height(2.dp))
+                    Text(xrp, style = TextStyle(color = ColorProvider(White), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                 }
             }
         }
