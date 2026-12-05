@@ -181,14 +181,27 @@ class MarketRepository(
         val now = System.currentTimeMillis()
         db.market().upsertQuotes(
             rows.map { row ->
-                val quote = fresh[row.coinId] ?: return@map row
-                row.copy(
-                    price = quote.first,
-                    change24h = quote.second,
-                    marketCap = if (quote.third > 0.0) quote.third else row.marketCap,
-                    currency = fiat,
-                    updatedAt = now,
-                )
+                val quote = fresh[row.coinId]
+                val facts = runCatching { tapeFacts(row) }.getOrElse { error ->
+                    android.util.Log.e("MoonBags", "CMC ${row.symbol} facts failed: ${error.message}")
+                    0.0 to ""
+                }
+                if (quote == null) {
+                    row.copy(
+                        volume24h = facts.first.takeIf { it > 0.0 } ?: row.volume24h,
+                        holders = facts.second.ifBlank { row.holders },
+                    )
+                } else {
+                    row.copy(
+                        price = quote.first,
+                        change24h = quote.second,
+                        marketCap = if (quote.third > 0.0) quote.third else row.marketCap,
+                        volume24h = facts.first.takeIf { it > 0.0 } ?: row.volume24h,
+                        holders = facts.second.ifBlank { row.holders },
+                        currency = fiat,
+                        updatedAt = now,
+                    )
+                }
             },
         )
     }
@@ -569,6 +582,50 @@ class MarketRepository(
         return Triple(price, if (change.isFinite()) change else 0.0, if (cap.isFinite()) cap else 0.0)
     }
 
+    private fun tapeFacts(row: QuoteEntity): Pair<Double, String> {
+        if (row.coinId.startsWith("dex")) {
+            val volume = runCatching { widgetVolume(row.coinId, row.symbol, row.name) }.getOrDefault(0.0)
+            return volume to dexHolders(row.coinId)
+        }
+        val numeric = cmcNumericId(row.coinId)
+        if (numeric.isBlank()) return 0.0 to ""
+        val data = JSONObject(cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail?id=$numeric")).optJSONObject("data")
+            ?: return 0.0 to ""
+        val stats = data.optJSONObject("statistics")
+        var volume = 0.0
+        val quotes = data.optJSONArray("quotes")
+        if (quotes != null) {
+            for (index in 0 until quotes.length()) {
+                val value = quotes.optJSONObject(index)?.optDouble("volume24h") ?: continue
+                if (value.isFinite() && value > 0.0) {
+                    volume = value
+                    break
+                }
+            }
+        }
+        if (volume <= 0.0) volume = stats?.optDouble("volume24h")?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+        val holders = listOf("holders", "holderCount", "holdersCount").firstNotNullOfOrNull { key ->
+            stats?.optDouble(key)?.takeIf { it.isFinite() && it > 0.0 }
+        }?.toLong()?.toString().orEmpty()
+        return volume to holders
+    }
+
+    private fun dexHolders(id: String): String {
+        val address = dexAddress(id)
+        val network = when {
+            id.startsWith("dexsol-") -> "solana"
+            id.startsWith("dexbase-") -> "base"
+            id.startsWith("dex-") -> id.removePrefix("dex-").substringBefore("-")
+            else -> return ""
+        }
+        if (address.isBlank() || network.isBlank()) return ""
+        val body = getJson("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address")
+        val attributes = JSONObject(body).optJSONObject("data")?.optJSONObject("attributes") ?: return ""
+        val count = attributes.optJSONObject("holders")?.optDouble("count") ?: attributes.optDouble("holders_count")
+        if (!count.isFinite() || count <= 0.0) return ""
+        return count.toLong().toString()
+    }
+
     private fun logoFor(id: String, image: String): String {
         if (image.startsWith("http")) return image
         val numeric = id.removePrefix("cmc-")
@@ -589,11 +646,17 @@ class MarketRepository(
                         null
                     }
                     val spark = runCatching { memeSpark(row.coinId) }.getOrDefault("").ifBlank { row.sparkline }
+                    val facts = runCatching { tapeFacts(row) }.getOrElse { error ->
+                        android.util.Log.e("MoonBags", "CMC ${row.symbol} facts failed: ${error.message}")
+                        0.0 to ""
+                    }
                     row.copy(
                         price = fresh?.price?.takeIf { it > 0 } ?: row.price,
                         marketCap = fresh?.marketCap?.takeIf { it > 0 } ?: row.marketCap,
                         change24h = fresh?.change24h ?: row.change24h,
                         sparkline = spark,
+                        volume24h = facts.first.takeIf { it > 0.0 } ?: row.volume24h,
+                        holders = facts.second.ifBlank { row.holders },
                         imageUrl = logoFor(row.coinId, fresh?.image?.ifBlank { row.imageUrl.orEmpty() } ?: row.imageUrl.orEmpty()).ifBlank { row.imageUrl },
                         currency = fiat,
                         updatedAt = now,

@@ -32,6 +32,8 @@ data class QuoteEntity(
     val imageUrl: String?,
     val currency: String,
     val updatedAt: Long,
+    val volume24h: Double = 0.0,
+    val holders: String = "",
 )
 
 @Entity(tableName = "holdings")
@@ -120,7 +122,7 @@ interface WidgetDao {
 
 @Database(
     entities = [GlobalEntity::class, QuoteEntity::class, HoldingEntity::class, WidgetConfigEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class MoonDatabase : RoomDatabase() {

@@ -35,7 +35,8 @@ data class UserSettings(
     val widgetBorder: String = "#D0BCFF",
     val widgetStrokeDp: Float = 2f,
     val widgetFill: String = "#00000000",
-    val cardColor: String = "#3A3842",
+    val cardColor: String = "#121212",
+    val cardAlpha: Float = 1f,
     val searchPillColor: String = "#242426",
     val searchBarColor: String = "#000000",
     val searchBarAlpha: Float = 0.72f,
@@ -70,7 +71,8 @@ class SettingsStore(private val context: Context) {
             widgetBorder = prefs[Keys.widgetBorder] ?: "#D0BCFF",
             widgetStrokeDp = prefs[Keys.widgetStroke] ?: 2f,
             widgetFill = prefs[Keys.widgetFill] ?: "#00000000",
-            cardColor = prefs[Keys.cardColor] ?: "#3A3842",
+            cardColor = cardColorOf(prefs[Keys.cardColor]),
+            cardAlpha = prefs[Keys.cardAlpha] ?: 1f,
             searchPillColor = prefs[Keys.searchPillColor] ?: "#242426",
             searchBarColor = prefs[Keys.searchBarColor] ?: "#000000",
             searchBarAlpha = prefs[Keys.searchBarAlpha] ?: 0.72f,
@@ -107,7 +109,8 @@ class SettingsStore(private val context: Context) {
                     widgetBorder = prefs[Keys.widgetBorder] ?: "#D0BCFF",
                     widgetStrokeDp = prefs[Keys.widgetStroke] ?: 2f,
                     widgetFill = prefs[Keys.widgetFill] ?: "#00000000",
-                    cardColor = prefs[Keys.cardColor] ?: "#3A3842",
+                    cardColor = cardColorOf(prefs[Keys.cardColor]),
+                    cardAlpha = prefs[Keys.cardAlpha] ?: 1f,
                     searchPillColor = prefs[Keys.searchPillColor] ?: "#242426",
                     searchBarColor = prefs[Keys.searchBarColor] ?: "#000000",
                     searchBarAlpha = prefs[Keys.searchBarAlpha] ?: 0.72f,
@@ -140,6 +143,7 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.widgetStroke] = next.widgetStrokeDp
             prefs[Keys.widgetFill] = next.widgetFill
             prefs[Keys.cardColor] = next.cardColor
+            prefs[Keys.cardAlpha] = next.cardAlpha
             prefs[Keys.searchPillColor] = next.searchPillColor
             prefs[Keys.searchBarColor] = next.searchBarColor
             prefs[Keys.searchBarAlpha] = next.searchBarAlpha
@@ -174,6 +178,7 @@ class SettingsStore(private val context: Context) {
         val widgetStroke = floatPreferencesKey("widget_stroke")
         val widgetFill = stringPreferencesKey("widget_fill")
         val cardColor = stringPreferencesKey("card_color")
+        val cardAlpha = floatPreferencesKey("card_alpha")
         val searchPillColor = stringPreferencesKey("search_pill_color")
         val searchBarColor = stringPreferencesKey("search_bar_color")
         val searchBarAlpha = floatPreferencesKey("search_bar_alpha")
@@ -181,5 +186,10 @@ class SettingsStore(private val context: Context) {
         val widgetTint = booleanPreferencesKey("widget_tint")
         val menuAlpha = floatPreferencesKey("menu_alpha")
         val menuLine = stringPreferencesKey("menu_line")
+    }
+
+    private fun cardColorOf(raw: String?): String {
+        if (raw.isNullOrBlank() || raw.equals("#3A3842", true)) return "#121212"
+        return raw
     }
 }

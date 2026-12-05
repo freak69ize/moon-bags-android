@@ -11,7 +11,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -272,7 +271,7 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (refreshingNow || draggingNow != null || source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
-                pull = (pull + available.y * 0.5f).coerceAtMost(pullThreshold * 1.5f)
+                pull = (pull + available.y * 0.22f).coerceAtMost(pullThreshold * 1.1f)
                 return Offset(0f, available.y)
             }
 
@@ -280,10 +279,7 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                 val shouldRefresh = pull >= pullThreshold && draggingNow == null && !refreshingNow
                 if (shouldRefresh) vm.refresh()
                 val anim = Animatable(pull)
-                anim.animateTo(
-                    0f,
-                    spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                ) { pull = value }
+                anim.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 220f)) { pull = value }
                 pull = 0f
                 return Velocity.Zero
             }
@@ -344,16 +340,14 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                 }
             }
             val shown = order.mapNotNull { id -> rows.find { it.coinId == id } }
-            val line = parseHex(state.settings.menuLine)
-            val group = parseHex(state.settings.cardColor).copy(alpha = state.settings.menuAlpha.coerceIn(0.2f, 1f))
-            val rowPx = with(LocalDensity.current) { 76.dp.toPx() }
+            val card = parseHex(state.settings.cardColor).copy(alpha = state.settings.cardAlpha.coerceIn(0.08f, 1f))
+            val rowPx = with(LocalDensity.current) { 148.dp.toPx() }
             val dropIndex = if (dragStart < 0) -1 else (dragStart + kotlin.math.round(dragDy / rowPx).toInt()).coerceIn(0, (shown.size - 1).coerceAtLeast(0))
             Column(
                 Modifier
                     .offset { IntOffset(0, pull.roundToInt()) }
-                    .padding(horizontal = if (wide) 16.dp else 12.dp)
-                    .then(if (draggingId == null) Modifier.clip(RoundedCornerShape(16.dp)).clipToBounds() else Modifier)
-                    .background(group, RoundedCornerShape(16.dp)),
+                    .padding(horizontal = if (wide) 16.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (shown.isEmpty()) {
                     Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
@@ -373,7 +367,7 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                         quote,
                         currency,
                         sub,
-                        group,
+                        card,
                         dragging = dragging,
                         lift = if (dragging) dragDy else animatedShift,
                         onOpen = {
@@ -412,9 +406,6 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                             dragDy = 0f
                         },
                     )
-                    if (index != shown.lastIndex) {
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(line))
-                    }
                 }
             }
             }
@@ -630,7 +621,9 @@ private fun WatchedRow(
     val reveal = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.toPx() }
     val view = androidx.compose.ui.platform.LocalView.current
     val up = quote.change24h >= 0
-    val shape = if (dragging) RoundedCornerShape(16.dp) else RoundedCornerShape(0.dp)
+    val shape = RoundedCornerShape(18.dp)
+    val muted = Color(0xFF9A9A9A)
+    val change = if (up) Color(0xFF3DDC84) else Color(0xFFFF3B30)
     Box(
         Modifier
             .fillMaxWidth()
@@ -723,41 +716,68 @@ private fun WatchedRow(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(48.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                if (!quote.imageUrl.isNullOrBlank()) {
-                    AsyncImage(model = quote.imageUrl, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                } else {
-                    Text(quote.symbol.take(1), color = Color.Black, fontWeight = FontWeight.Bold)
+            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Text(
+                        quote.name,
+                        modifier = Modifier.weight(1f),
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Holders", color = muted, fontSize = 12.sp, maxLines = 1)
+                        Spacer(Modifier.height(2.dp))
+                        Text(countLabel(quote.holders), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(tapePrice(quote.price, currency), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        String.format("%.1f%%", kotlin.math.abs(quote.change24h)) + if (up) " ▲" else " ▼",
+                        color = change,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Market Cap", color = muted, fontSize = 12.sp, maxLines = 1)
+                        Spacer(Modifier.height(2.dp))
+                        Text(CompactMoney.cap(quote.marketCap, currency), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                        Text("24h Volume", color = muted, fontSize = 12.sp, maxLines = 1)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            if (quote.volume24h > 0.0) CompactMoney.cap(quote.volume24h, currency) else "—",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                Text(
-                    quote.name,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    CompactMoney.cap(quote.marketCap, currency),
-                    color = if (up) Color(0xFF3DDC84) else Color(0xFFFF6B81),
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Column(Modifier.width(108.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.Center) {
-                Text(tapePrice(quote.price, currency), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
-                Text(
-                    (if (up) "↗ " else "↘ ") + String.format("%.2f%%", kotlin.math.abs(quote.change24h)),
-                    color = if (up) Color(0xFF3DDC84) else Color(0xFFFF6B81),
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                )
-            }
         }
+    }
+}
+
+private fun countLabel(raw: String): String {
+    val number = raw.replace(",", "").toDoubleOrNull() ?: return "—"
+    if (number <= 0.0) return "—"
+    return when {
+        number >= 1_000_000_000.0 -> String.format("%.2fB", number / 1_000_000_000.0)
+        number >= 1_000_000.0 -> String.format("%.2fM", number / 1_000_000.0)
+        number >= 10_000.0 -> String.format("%.1fK", number / 1_000.0)
+        else -> String.format("%.0f", number)
     }
 }
 
@@ -1473,7 +1493,10 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
         }
         if (menu == "theme-cards") {
             SettingPanel(settings.menuAlpha) {
-                ToneControl("Cards", settings.cardColor) { value -> vm.patch { it.copy(cardColor = value) } }
+                ToneControl("Card background", settings.cardColor) { value -> vm.patch { it.copy(cardColor = value) } }
+                ThinSlider("Transparency", (1f - settings.cardAlpha) * 100f, 0f..92f, slider, sub) { value ->
+                    vm.patch { it.copy(cardAlpha = (1f - value / 100f).coerceIn(0.08f, 1f)) }
+                }
                 ToneControl("Divider", settings.menuLine) { value -> vm.patch { it.copy(menuLine = value) } }
             }
         }
