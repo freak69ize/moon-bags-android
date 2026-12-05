@@ -115,6 +115,4 @@ object AssetIds {
 
     fun idFor(symbol: String): String =
         bySymbol[symbol.uppercase(Locale.US)] ?: symbol.lowercase(Locale.US)
-
-    val coinbaseProducts = setOf("BTC", "ETH", "SOL", "DOGE", "LTC", "BCH", "LINK", "AVAX", "ADA", "DOT", "ATOM", "NEAR", "APT", "SUI", "SHIB")
 }

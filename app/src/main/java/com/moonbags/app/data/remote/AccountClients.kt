@@ -1,9 +1,6 @@
 package com.moonbags.app.data.remote
 
-import com.moonbags.app.data.security.ExchangeCredentials
 import com.moonbags.app.domain.AssetIds
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -16,44 +13,6 @@ import java.math.BigInteger
 data class RemoteBalance(val symbol: String, val amount: Double, val coinId: String, val source: String, val label: String)
 
 class AccountClients {
-    suspend fun coinbaseBalances(creds: ExchangeCredentials): List<RemoteBalance> {
-        if (!creds.hasCoinbase) return emptyList()
-        val path = "/api/v3/brokerage/accounts"
-        val jwt = CoinbaseJwt.bearer(creds.coinbaseKeyName!!, creds.coinbasePem!!, "GET", "api.coinbase.com", path)
-        val request = Request.Builder()
-            .url("https://api.coinbase.com$path")
-            .header("Authorization", "Bearer $jwt")
-            .get()
-            .build()
-        val body = execute(request)
-        val parsed = MoonJson.json.decodeFromString(CoinbaseAccountsDto.serializer(), body)
-        return parsed.accounts.mapNotNull { account ->
-            val amount = account.availableBalance?.value?.toDoubleOrNull() ?: 0.0
-            if (amount <= 0.0) return@mapNotNull null
-            val symbol = account.currency.uppercase()
-            RemoteBalance(symbol, amount, AssetIds.idFor(symbol), "COINBASE", "Coinbase")
-        }
-    }
-
-    suspend fun binanceBalances(creds: ExchangeCredentials): List<RemoteBalance> {
-        if (!creds.hasBinance) return emptyList()
-        val query = "timestamp=${System.currentTimeMillis()}&recvWindow=5000"
-        val signature = HmacSigner.sign(creds.binanceSecret!!, query)
-        val request = Request.Builder()
-            .url("https://api.binance.com/api/v3/account?$query&signature=$signature")
-            .header("X-MBX-APIKEY", creds.binanceKey!!)
-            .get()
-            .build()
-        val body = execute(request)
-        val parsed = MoonJson.json.decodeFromString(BinanceAccountDto.serializer(), body)
-        return parsed.balances.mapNotNull { row ->
-            val amount = (row.free.toDoubleOrNull() ?: 0.0) + (row.locked.toDoubleOrNull() ?: 0.0)
-            if (amount <= 0.0) return@mapNotNull null
-            val symbol = row.asset.uppercase()
-            RemoteBalance(symbol, amount, AssetIds.idFor(symbol), "BINANCE", "Binance")
-        }
-    }
-
     suspend fun publicWallet(chain: String, address: String): List<RemoteBalance> {
         return if (chain == "sol") solana(address) else ethereum(address)
     }
@@ -120,21 +79,3 @@ class AccountClients {
         return whole.toDouble() + frac.toDouble() / base.toDouble()
     }
 }
-
-@Serializable
-data class CoinbaseAccountsDto(val accounts: List<CoinbaseAccountDto> = emptyList())
-
-@Serializable
-data class CoinbaseAccountDto(
-    val currency: String = "",
-    @SerialName("available_balance") val availableBalance: CoinbaseValueDto? = null,
-)
-
-@Serializable
-data class CoinbaseValueDto(val value: String = "0", val currency: String = "")
-
-@Serializable
-data class BinanceAccountDto(val balances: List<BinanceBalanceDto> = emptyList())
-
-@Serializable
-data class BinanceBalanceDto(val asset: String = "", val free: String = "0", val locked: String = "0")

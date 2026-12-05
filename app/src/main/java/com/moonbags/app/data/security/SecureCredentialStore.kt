@@ -4,17 +4,7 @@ import android.content.Context
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
-data class ExchangeCredentials(
-    val coinbaseKeyName: String? = null,
-    val coinbasePem: String? = null,
-    val binanceKey: String? = null,
-    val binanceSecret: String? = null,
-) {
-    val hasCoinbase: Boolean get() = !coinbaseKeyName.isNullOrBlank() && !coinbasePem.isNullOrBlank()
-    val hasBinance: Boolean get() = !binanceKey.isNullOrBlank() && !binanceSecret.isNullOrBlank()
-}
-
-/** Read-only exchange secrets in EncryptedSharedPreferences, backed by the Android Keystore. */
+/** API secrets in EncryptedSharedPreferences, backed by the Android Keystore. */
 class SecureCredentialStore(context: Context) {
     private val masterKey = MasterKey.Builder(context)
         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -28,30 +18,16 @@ class SecureCredentialStore(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
-    fun load(): ExchangeCredentials = ExchangeCredentials(
-        coinbaseKeyName = prefs.getString(CB_NAME, null),
-        coinbasePem = prefs.getString(CB_PEM, null),
-        binanceKey = prefs.getString(BN_KEY, null),
-        binanceSecret = prefs.getString(BN_SECRET, null),
-    )
+    fun cmcKey(): String = prefs.getString(CMC_KEY, null).orEmpty().trim()
 
-    fun saveCoinbase(keyName: String, pem: String) {
-        prefs.edit().putString(CB_NAME, keyName.trim()).putString(CB_PEM, pem.trim()).apply()
-    }
-
-    fun saveBinance(key: String, secret: String) {
-        prefs.edit().putString(BN_KEY, key.trim()).putString(BN_SECRET, secret.trim()).apply()
-    }
-
-    fun clear() {
-        prefs.edit().clear().apply()
+    fun saveCmcKey(key: String) {
+        val clean = key.trim()
+        if (clean.isEmpty()) prefs.edit().remove(CMC_KEY).apply()
+        else prefs.edit().putString(CMC_KEY, clean).apply()
     }
 
     private companion object {
         const val FILE = "moonbags.secrets"
-        const val CB_NAME = "cb_name"
-        const val CB_PEM = "cb_pem"
-        const val BN_KEY = "bn_key"
-        const val BN_SECRET = "bn_secret"
+        const val CMC_KEY = "cmc_api_key"
     }
 }

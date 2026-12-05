@@ -7,7 +7,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.http.GET
-import retrofit2.http.Path
 import retrofit2.http.Query
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
@@ -56,22 +55,6 @@ data class SearchCoinDto(
     val spark: String = "",
 )
 
-@Serializable
-data class CoinbaseSpotEnvelope(val data: CoinbaseSpotDto = CoinbaseSpotDto())
-
-@Serializable
-data class CoinbaseSpotDto(
-    val base: String = "",
-    val currency: String = "",
-    val amount: String = "0",
-)
-
-@Serializable
-data class ExchangeStatsDto(
-    val open: String = "0",
-    val last: String = "0",
-)
-
 interface CoinGeckoApi {
     @GET("api/v3/global")
     suspend fun global(): GlobalEnvelope
@@ -86,16 +69,6 @@ interface CoinGeckoApi {
 
     @GET("api/v3/search")
     suspend fun search(@Query("query") query: String): SearchEnvelope
-}
-
-interface CoinbasePublicApi {
-    @GET("v2/prices/{pair}/spot")
-    suspend fun spot(@Path("pair", encoded = true) pair: String): CoinbaseSpotEnvelope
-}
-
-interface CoinbaseExchangeApi {
-    @GET("products/{product}/stats")
-    suspend fun stats(@Path("product", encoded = true) product: String): ExchangeStatsDto
 }
 
 object MoonJson {
@@ -123,6 +96,4 @@ object HttpClients {
         .build()
 
     val gecko: CoinGeckoApi = retrofit("https://api.coingecko.com/").create(CoinGeckoApi::class.java)
-    val coinbase: CoinbasePublicApi = retrofit("https://api.coinbase.com/").create(CoinbasePublicApi::class.java)
-    val exchange: CoinbaseExchangeApi = retrofit("https://api.exchange.coinbase.com/").create(CoinbaseExchangeApi::class.java)
 }

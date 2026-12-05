@@ -1416,7 +1416,7 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
                     "theme" to "Theme Settings",
                     "splash" to "Splash",
                     "tap" to "Widget tap",
-                    "keys" to "Exchange keys",
+                    "keys" to "CMC API Key",
                 ),
                 line,
                 settings.menuAlpha,
@@ -1512,20 +1512,17 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
             }
         }
         if (menu == "keys") {
+            var cmcKey by remember { mutableStateOf(vm.currentCmcKey()) }
             SettingPanel(settings.menuAlpha) {
-                Text("Exchange keys stay in the Android Keystore. Disable trading and withdrawals.", color = Down)
-                var cbName by remember { mutableStateOf("") }
-                var cbPem by remember { mutableStateOf("") }
-                var bnKey by remember { mutableStateOf("") }
-                var bnSecret by remember { mutableStateOf("") }
-                OutlinedTextField(cbName, { cbName = it }, label = { Text("Coinbase key name") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(cbPem, { cbPem = it }, label = { Text("Coinbase EC private key PEM") }, modifier = Modifier.fillMaxWidth())
-                Button(onClick = { vm.saveCoinbase(cbName, cbPem); cbPem = "" }, modifier = Modifier.fillMaxWidth()) { Text("Save Coinbase key") }
-                OutlinedTextField(bnKey, { bnKey = it }, label = { Text("Binance read-only key") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(bnSecret, { bnSecret = it }, label = { Text("Binance secret") }, modifier = Modifier.fillMaxWidth())
-                Button(onClick = { vm.saveBinance(bnKey, bnSecret); bnSecret = "" }, modifier = Modifier.fillMaxWidth()) { Text("Save Binance key") }
-                OutlinedButton(onClick = { vm.syncExchanges() }, modifier = Modifier.fillMaxWidth()) { Text("Sync exchange balances") }
-                TextButton(onClick = { vm.clearSecrets() }) { Text("Clear keys") }
+                OutlinedTextField(
+                    cmcKey,
+                    { cmcKey = it },
+                    label = { Text("CMC API Key") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Button(onClick = { vm.saveCmcKey(cmcKey) }, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+                Text("Leave this blank to use the built-in key.", color = sub, fontSize = 12.sp)
             }
         }
     }
@@ -1548,7 +1545,7 @@ private fun settingsTitle(menu: String) = when (menu) {
     "general" -> "General"
     "splash" -> "Splash"
     "tap" -> "Widget tap"
-    "keys" -> "Exchange keys"
+    "keys" -> "CMC API Key"
     else -> "Settings"
 }
 

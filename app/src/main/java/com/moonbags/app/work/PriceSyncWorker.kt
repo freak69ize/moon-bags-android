@@ -14,9 +14,6 @@ class PriceSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             val settings = graph.settings.flow.first()
             val ids = settings.watchIds.split(",").map { it.trim() }.filter { it.isNotEmpty() }
             graph.market.refresh(settings.currency, ids)
-            if (graph.secrets.load().let { it.hasBinance || it.hasCoinbase }) {
-                runCatching { graph.market.syncExchanges() }
-            }
             updateAllWidgets(applicationContext)
             Result.success()
         } catch (_: Exception) {

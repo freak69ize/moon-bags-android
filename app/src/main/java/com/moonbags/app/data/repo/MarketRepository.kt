@@ -8,7 +8,6 @@ import com.moonbags.app.data.remote.AccountClients
 import com.moonbags.app.data.remote.HttpClients
 import com.moonbags.app.data.remote.RemoteBalance
 import com.moonbags.app.data.remote.SearchCoinDto
-import com.moonbags.app.data.security.ExchangeCredentials
 import com.moonbags.app.data.security.SecureCredentialStore
 import com.moonbags.app.data.remote.MoonJson
 import com.moonbags.app.domain.AssetIds
@@ -152,22 +151,6 @@ class MarketRepository(
         }
     }
 
-    suspend fun syncExchanges(): String = withContext(Dispatchers.IO) {
-        val creds = secrets.load()
-        val notes = mutableListOf<String>()
-        if (creds.hasCoinbase) {
-            val rows = accounts.coinbaseBalances(creds)
-            replace("COINBASE", rows)
-            notes += "Coinbase ${rows.size}"
-        }
-        if (creds.hasBinance) {
-            val rows = accounts.binanceBalances(creds)
-            replace("BINANCE", rows)
-            notes += "Binance ${rows.size}"
-        }
-        if (notes.isEmpty()) "No exchange keys saved" else notes.joinToString()
-    }
-
     suspend fun trackWallet(chain: String, address: String) = withContext(Dispatchers.IO) {
         val trimmed = address.trim()
         val rows = accounts.publicWallet(chain, trimmed)
@@ -199,11 +182,6 @@ class MarketRepository(
         db.holdings().delete(id)
     }
 
-    private suspend fun replace(source: String, rows: List<RemoteBalance>) {
-        db.holdings().deleteSource(source)
-        if (rows.isNotEmpty()) db.holdings().upsert(rows.toHoldings(null))
-    }
-
     private fun List<RemoteBalance>.toHoldings(address: String?) = map { row ->
         HoldingEntity(
             id = "${row.source}:${address ?: "exchange"}:${row.symbol}",
@@ -215,26 +193,6 @@ class MarketRepository(
             address = address,
         )
     }
-
-    private suspend fun coinbaseOverlays(symbols: List<String>, fiat: String): Map<String, Overlay> = coroutineScope {
-        val code = fiat.uppercase()
-        symbols.distinct().filter { it in AssetIds.coinbaseProducts }.map { symbol ->
-            async {
-                try {
-                    val spot = HttpClients.coinbase.spot("$symbol-$code").data.amount.toDouble()
-                    val stats = runCatching { HttpClients.exchange.stats("$symbol-USD") }.getOrNull()
-                    val open = stats?.open?.toDoubleOrNull()
-                    val last = stats?.last?.toDoubleOrNull() ?: spot
-                    val change = if (open != null && open > 0) ((last - open) / open) * 100 else null
-                    symbol to Overlay(spot, change)
-                } catch (_: Exception) {
-                    null
-                }
-            }
-        }.mapNotNull { it.await() }.toMap()
-    }
-
-    private data class Overlay(val price: Double, val change: Double?)
 
     private var memeCache: Pair<Long, List<SearchCoinDto>>? = null
 
@@ -878,6 +836,7 @@ class MarketRepository(
     }
 
     private fun cmc(url: String): String {
+        val key = secrets.cmcKey()
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0")
@@ -886,6 +845,7 @@ class MarketRepository(
             .header("Origin", "https://coinmarketcap.com")
             .header("Cache-Control", "no-cache")
             .header("Pragma", "no-cache")
+            .apply { if (key.isNotBlank()) header("X-CMC_PRO_API_KEY", key) }
             .get()
             .build()
         HttpClients.okHttp.newCall(request).execute().use { response ->
