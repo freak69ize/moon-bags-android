@@ -11,7 +11,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -94,6 +97,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -273,7 +277,13 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (pull >= pullThreshold && draggingNow == null && !refreshingNow) vm.refresh()
+                val shouldRefresh = pull >= pullThreshold && draggingNow == null && !refreshingNow
+                if (shouldRefresh) vm.refresh()
+                val anim = Animatable(pull)
+                anim.animateTo(
+                    0f,
+                    spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                ) { pull = value }
                 pull = 0f
                 return Velocity.Zero
             }
@@ -340,6 +350,7 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
             val dropIndex = if (dragStart < 0) -1 else (dragStart + kotlin.math.round(dragDy / rowPx).toInt()).coerceIn(0, (shown.size - 1).coerceAtLeast(0))
             Column(
                 Modifier
+                    .offset { IntOffset(0, pull.roundToInt()) }
                     .padding(horizontal = if (wide) 16.dp else 12.dp)
                     .then(if (draggingId == null) Modifier.clip(RoundedCornerShape(16.dp)).clipToBounds() else Modifier)
                     .background(group, RoundedCornerShape(16.dp)),
@@ -1162,8 +1173,8 @@ private fun StudioPage(state: DeskState, vm: MoonViewModel) {
     ThinSlider("Border width", settings.widgetStrokeDp, 0.5f..8f, slider, sub, decimals = 1) { value ->
         vm.patch { it.copy(widgetStrokeDp = value.coerceIn(0.5f, 8f)) }
     }
-    Button(onClick = { tap { pickingApp = true } }, modifier = Modifier.fillMaxWidth()) {
-        Text(if (settings.tapLabel.isBlank()) "Widget tap opens nothing" else "Widget tap opens ${settings.tapLabel}")
+    Button(onClick = { tap { pickingApp = true } }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White)) {
+        Text(if (settings.tapLabel.isBlank()) "Widget tap opens nothing" else "Widget tap opens ${settings.tapLabel}", color = Color.White)
     }
     if (pickingApp) {
         AppPicker(onClose = { pickingApp = false }, onPick = { pkg, label ->
@@ -1189,7 +1200,8 @@ private fun StudioPage(state: DeskState, vm: MoonViewModel) {
         Button(
             onClick = { tap { vm.updateWidgetConfig(target.copy(acrylic = !target.acrylic, backgroundPath = if (target.acrylic) target.backgroundPath else null)) } },
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (target.acrylic) "Acrylic background on" else "Acrylic background") }
+            colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White),
+        ) { Text(if (target.acrylic) "Acrylic background on" else "Acrylic background", color = Color.White) }
         if (target.acrylic) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("Black" to Triple(0f, 0f, 0.08f), "Red" to Triple(4f, 0.72f, 0.32f), "Blue" to Triple(214f, 0.7f, 0.32f), "Green" to Triple(142f, 0.55f, 0.28f)).forEach { (name, tone) ->
@@ -1359,6 +1371,7 @@ private fun BagsPage(state: DeskState, vm: MoonViewModel) {
     }.sortedByDescending { it.second }
     val total = rows.sumOf { it.second }
     val hidden = state.settings.hideBalances
+    val sub = parseHex(state.settings.subtextColor)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Column {
             Text("Net worth", color = Brass)
@@ -1370,10 +1383,14 @@ private fun BagsPage(state: DeskState, vm: MoonViewModel) {
     var amount by remember { mutableStateOf("") }
     OutlinedTextField(symbol, { symbol = it }, label = { Text("Ticker") }, modifier = Modifier.fillMaxWidth())
     OutlinedTextField(amount, { amount = it }, label = { Text("Amount") }, modifier = Modifier.fillMaxWidth())
-    Button(onClick = {
-        val qty = amount.toDoubleOrNull()
-        if (qty != null && qty > 0) vm.addManual(symbol, qty)
-    }, modifier = Modifier.fillMaxWidth()) { Text("Add holding") }
+    Button(
+        onClick = {
+            val qty = amount.toDoubleOrNull()
+            if (qty != null && qty > 0) vm.addManual(symbol, qty)
+        },
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White),
+    ) { Text("Add holding", color = Color.White) }
     var chain by remember { mutableStateOf("eth") }
     var address by remember { mutableStateOf("") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1500,8 +1517,12 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
             var picking by remember { mutableStateOf(false) }
             BackHandler(enabled = picking) { picking = false }
             SettingPanel(settings.menuAlpha) {
-                Button(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (settings.tapLabel.isBlank()) "Choose app" else "Opens ${settings.tapLabel}")
+                Button(
+                    onClick = { picking = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White),
+                ) {
+                    Text(if (settings.tapLabel.isBlank()) "Choose app" else "Opens ${settings.tapLabel}", color = Color.White)
                 }
             }
             if (picking) {
@@ -1512,16 +1533,37 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
             }
         }
         if (menu == "keys") {
-            var cmcKey by remember { mutableStateOf(vm.currentCmcKey()) }
+            var draft by remember { mutableStateOf("") }
+            var saved by remember { mutableStateOf(vm.currentCmcKey()) }
             SettingPanel(settings.menuAlpha) {
                 OutlinedTextField(
-                    cmcKey,
-                    { cmcKey = it },
+                    draft,
+                    { draft = it },
                     label = { Text("CMC API Key") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
-                Button(onClick = { vm.saveCmcKey(cmcKey) }, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+                Button(
+                    onClick = {
+                        vm.saveCmcKey(draft)
+                        saved = draft.trim()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White),
+                ) { Text("Save", color = Color.White) }
+                if (saved.isNotBlank()) {
+                    Text("Saved key", color = sub, fontSize = 12.sp)
+                    Text(saved, color = Color.White, fontSize = 14.sp)
+                    Button(
+                        onClick = {
+                            vm.saveCmcKey("")
+                            saved = ""
+                            draft = ""
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White),
+                    ) { Text("Delete", color = Color.White) }
+                }
                 Text("Leave this blank to use the built-in key.", color = sub, fontSize = 12.sp)
             }
         }

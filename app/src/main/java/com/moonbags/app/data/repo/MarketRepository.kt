@@ -31,6 +31,7 @@ class MarketRepository(
     private val secrets: SecureCredentialStore,
     private val accounts: AccountClients = AccountClients(),
 ) {
+    private val builtInCmcKey = ""
     suspend fun remember(hit: SearchCoinDto, currency: String) = withContext(Dispatchers.IO) {
         if (hit.id.startsWith("cmc-") || hit.id.startsWith("dex")) {
             pinMeme(hit, currency)
@@ -148,7 +149,9 @@ class MarketRepository(
                 },
             )
             memes.await()
-            refreshListed(watchIds, fiat)
+        }
+        runCatching { refreshListed(watchIds, fiat) }.onFailure { error ->
+            android.util.Log.e("MoonBags", "CMC list refresh failed: ${error.message}")
         }
     }
 
@@ -581,10 +584,14 @@ class MarketRepository(
         val next = coroutineScope {
             rows.map { row ->
                 async {
-                    val fresh = memeLive(row.coinId)
-                    val spark = memeSpark(row.coinId).ifBlank { row.sparkline }
+                    val fresh = runCatching { memeLive(row.coinId) }.getOrElse { error ->
+                        android.util.Log.e("MoonBags", "CMC ${row.symbol} failed: ${error.message}")
+                        null
+                    }
+                    val spark = runCatching { memeSpark(row.coinId) }.getOrDefault("").ifBlank { row.sparkline }
                     row.copy(
                         price = fresh?.price?.takeIf { it > 0 } ?: row.price,
+                        marketCap = fresh?.marketCap?.takeIf { it > 0 } ?: row.marketCap,
                         change24h = fresh?.change24h ?: row.change24h,
                         sparkline = spark,
                         imageUrl = logoFor(row.coinId, fresh?.image?.ifBlank { row.imageUrl.orEmpty() } ?: row.imageUrl.orEmpty()).ifBlank { row.imageUrl },
@@ -605,6 +612,7 @@ class MarketRepository(
             SearchCoinDto(
                 id = id,
                 price = stats?.get("price")?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                marketCap = stats?.get("marketCap")?.jsonPrimitive?.doubleOrNull ?: 0.0,
                 change24h = stats?.get("priceChangePercentage24h")?.jsonPrimitive?.doubleOrNull ?: 0.0,
                 image = logoFor(id, ""),
             )
@@ -615,6 +623,7 @@ class MarketRepository(
             SearchCoinDto(
                 id = id,
                 price = pair["priceUsd"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 0.0,
+                marketCap = pair["marketCap"]?.jsonPrimitive?.doubleOrNull ?: pair["fdv"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
                 change24h = pair["priceChange"]?.jsonObject?.get("h24")?.jsonPrimitive?.doubleOrNull ?: 0.0,
                 image = pair["info"]?.jsonObject?.get("imageUrl")?.jsonPrimitive?.contentOrNull.orEmpty(),
             )
@@ -939,7 +948,7 @@ class MarketRepository(
     }
 
     private fun cmc(url: String): String {
-        val key = secrets.cmcKey()
+        val key = secrets.cmcKey().ifBlank { builtInCmcKey }
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0")
