@@ -767,7 +767,11 @@ private fun cardDollars(value: Double, currency: String): String {
 
 @Composable
 private fun CoinCardLayout(card: CoinCard) {
-    val open = actionStartActivity(Intent(LocalContext.current, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    val open = actionStartActivity(
+        Intent(LocalContext.current, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("open_widgets", true),
+    )
     val muted = Color(0xFF9A9A9A)
     val change = Color(if (card.up) 0xFF3DDC84 else 0xFFFF3B30)
     Box(
@@ -787,16 +791,16 @@ private fun CoinCardLayout(card: CoinCard) {
                         maxLines = 1,
                     )
                     Image(
-                        provider = ImageProvider(R.drawable.ic_pencil),
-                        contentDescription = "Edit",
-                        modifier = GlanceModifier.size(18.dp).clickable(open),
+                        provider = ImageProvider(R.drawable.ic_refresh),
+                        contentDescription = "Refresh",
+                        modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
                         colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
                     )
                     Spacer(modifier = GlanceModifier.width(12.dp))
                     Image(
-                        provider = ImageProvider(R.drawable.ic_refresh),
-                        contentDescription = "Refresh",
-                        modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
+                        provider = ImageProvider(R.drawable.ic_more),
+                        contentDescription = "Widget settings",
+                        modifier = GlanceModifier.size(18.dp).clickable(open),
                         colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
                     )
                 }
