@@ -1145,117 +1145,54 @@ private fun QuoteRow(quote: QuoteEntity, currency: String, onRemove: () -> Unit)
 @Composable
 private fun StudioPage(state: DeskState, vm: MoonViewModel) {
     val settings = state.settings
-    val slider = parseHex(settings.sliderColor)
     val sub = parseHex(settings.subtextColor)
-    var pickingApp by remember { mutableStateOf(false) }
-    var pendingId by remember { mutableIntStateOf(-1) }
-    val view = androidx.compose.ui.platform.LocalView.current
-    val tap: (() -> Unit) -> Unit = { block ->
-        runCatching { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
-        block()
-    }
-    val context = LocalContext.current
-    val picker = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
-        val uri = result.data?.data ?: return@rememberLauncherForActivityResult
-        if (context.contentResolver.getType(uri)?.contains("gif") == true) return@rememberLauncherForActivityResult
-        val config = state.widgets.find { it.appWidgetId == pendingId } ?: state.widgets.firstOrNull()
-        if (config != null) vm.importWidgetBackground(config, uri)
-    }
-    SettingPanel(settings.menuAlpha) {
-    ToneControl("Widget outline", settings.widgetBorder) { value -> vm.patch { it.copy(widgetBorder = value) } }
-    ToneControl("Widget background", opaque(settings.widgetFill)) { value ->
-        vm.patch { it.copy(widgetFill = value, widgetAlpha = if (it.widgetAlpha < 0.04f) 0.72f else it.widgetAlpha) }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf("Clear" to null, "Black" to "#000000", "Ink" to "#141414", "Red" to "#E23D3D", "Blue" to "#3AA0FF").forEach { (name, hex) ->
-            FilterChip(
-                selected = false,
-                onClick = {
-                    tap {
-                        if (hex == null) vm.patch { it.copy(widgetAlpha = 0f) }
-                        else vm.patch { it.copy(widgetFill = hex, widgetAlpha = if (it.widgetAlpha < 0.04f) 0.72f else it.widgetAlpha) }
-                        state.widgets.firstOrNull()?.let { vm.updateWidgetConfig(it.copy(backgroundPath = null, acrylic = false)) }
-                    }
-                },
-                label = { Text(name) },
+    val card = parseHex(settings.cardColor).copy(alpha = settings.cardAlpha.coerceIn(0.08f, 1f))
+    val shape = RoundedCornerShape(18.dp)
+    val levels = listOf(2, 3, 4, 5, 6)
+    val selected = levels.firstOrNull { kotlin.math.abs((1f - it / 100f) - settings.widgetAlpha) < 0.004f } ?: 2
+    val configs = state.widgets.map<WidgetConfigEntity, WidgetConfigEntity?> { it }.ifEmpty { listOf(null) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        configs.forEach { config ->
+            val snap = render(
+                config ?: com.moonbags.app.data.local.WidgetConfigEntity(0, WidgetKinds.MCAP, "bitcoin", false, null, settings.scrim, false, 1f - selected / 100f),
+                settings.currency,
+                settings.hideBalances,
+                state.global,
+                state.quotes,
+                state.holdings,
+                null,
             )
-        }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text("Tint background", color = Color.White)
-        Switch(checked = settings.widgetTint, onCheckedChange = { checked -> tap { vm.patch { it.copy(widgetTint = checked) } } })
-    }
-    ThinSlider("Corner roundness", settings.radiusDp.toFloat(), 0f..36f, slider, sub) { value ->
-        vm.patch { it.copy(radiusDp = value.toInt().coerceIn(0, 36)) }
-    }
-    ThinSlider("Border width", settings.widgetStrokeDp, 0.5f..8f, slider, sub, decimals = 1) { value ->
-        vm.patch { it.copy(widgetStrokeDp = value.coerceIn(0.5f, 8f)) }
-    }
-    Button(onClick = { tap { pickingApp = true } }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White)) {
-        Text(if (settings.tapLabel.isBlank()) "Widget tap opens nothing" else "Widget tap opens ${settings.tapLabel}", color = Color.White)
-    }
-    if (pickingApp) {
-        AppPicker(onClose = { pickingApp = false }, onPick = { pkg, label ->
-            vm.patch { it.copy(tapPackage = pkg, tapLabel = label) }
-            pickingApp = false
-        })
-    }
-    Text("PNG only. The picture updates the home screen widgets.", color = Color(0xFF8E8E93), fontSize = 12.sp)
-    val target = state.widgets.firstOrNull()
-    if (target != null) {
-        if (!target.backgroundPath.isNullOrBlank()) {
-            TextButton(onClick = { tap { vm.updateWidgetConfig(target.copy(backgroundPath = null)) } }) { Text("Remove background", color = Color.White) }
-        }
-        OutlinedButton(
-            onClick = {
-                tap {
-                    pendingId = target.appWidgetId
-                    picker.launch(samsungGalleryIntent(context))
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Add custom background") }
-        Button(
-            onClick = { tap { vm.updateWidgetConfig(target.copy(acrylic = !target.acrylic, backgroundPath = if (target.acrylic) target.backgroundPath else null)) } },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White),
-        ) { Text(if (target.acrylic) "Acrylic background on" else "Acrylic background", color = Color.White) }
-        if (target.acrylic) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Black" to Triple(0f, 0f, 0.08f), "Red" to Triple(4f, 0.72f, 0.32f), "Blue" to Triple(214f, 0.7f, 0.32f), "Green" to Triple(142f, 0.55f, 0.28f)).forEach { (name, tone) ->
-                    FilterChip(selected = false, onClick = { tap { vm.updateWidgetConfig(target.copy(acrylicHue = tone.first, acrylicSat = tone.second, acrylicLight = tone.third)) } }, label = { Text(name) })
-                }
-            }
-            ThinSlider("Hue", target.acrylicHue, 0f..360f, slider, sub) { vm.updateWidgetConfig(target.copy(acrylicHue = it, acrylicSat = if (target.acrylicSat == 0f) 0.6f else target.acrylicSat)) }
-            ThinSlider("Lighter or darker", target.acrylicLight, 0.04f..0.8f, slider, sub) { vm.updateWidgetConfig(target.copy(acrylicLight = it)) }
-        }
-    }
-    if (state.widgets.isEmpty()) {
-        Text("No widgets on the home screen yet. Long-press the home screen, choose Widgets, then Moon Bags. The background below is what they will use.", color = Color.White)
-    }
-    val previewConfig = state.widgets.firstOrNull()
-    val snap = render(
-        previewConfig ?: com.moonbags.app.data.local.WidgetConfigEntity(0, WidgetKinds.MCAP, "bitcoin", false, null, settings.scrim, false, settings.widgetAlpha),
-        settings.currency,
-        settings.hideBalances,
-        state.global,
-        state.quotes,
-        state.holdings,
-        null,
-    )
-    WidgetPreview(settings, previewConfig, snap)
-    state.widgets.drop(1).forEach { config ->
-        val extra = render(config, settings.currency, settings.hideBalances, state.global, state.quotes, state.holdings, null)
-        WidgetPreview(settings, config, extra)
-    }
-    state.widgets.forEach { config ->
-        if (config.kind == WidgetKinds.TILE) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Spot price instead of cap", color = Color.White)
-                Switch(checked = config.showPrice, onCheckedChange = { checked -> tap { vm.updateWidgetConfig(config.copy(showPrice = checked)) } })
+            Box(Modifier.fillMaxWidth().clip(shape).background(card)) {
+                WidgetPreview(settings, config, snap)
             }
         }
-    }
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(card).padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Widget Transparency", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                levels.forEach { percent ->
+                    val on = percent == selected
+                    Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
+                        if (on) {
+                            Box(Modifier.matchParentSize().border(2.dp, sub, CircleShape))
+                        }
+                        Box(
+                            Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black)
+                                .border(1.dp, Color.White, CircleShape)
+                                .clickable { vm.patch { it.copy(widgetAlpha = 1f - percent / 100f) } },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("$percent%", color = Color.White, fontSize = 11.sp, lineHeight = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1267,7 +1204,7 @@ private fun opaque(hex: String): String {
 @Composable
 private fun WidgetPreview(settings: UserSettings, config: WidgetConfigEntity?, snap: WidgetSnap) {
     val shape = RoundedCornerShape(settings.radiusDp.dp)
-    val alpha = 0.98f
+    val alpha = (1f - (listOf(2, 3, 4, 5, 6).firstOrNull { kotlin.math.abs((1f - it / 100f) - settings.widgetAlpha) < 0.004f } ?: 2) / 100f)
     val border = parseHex(settings.widgetBorder)
     val fill = parseHex(settings.widgetFill)
     Box(Modifier.fillMaxWidth().height(168.dp)) {
