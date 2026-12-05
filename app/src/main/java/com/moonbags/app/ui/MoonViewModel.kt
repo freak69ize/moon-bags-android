@@ -59,14 +59,6 @@ class MoonViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeskState())
 
-    init {
-        viewModelScope.launch {
-            graph.db.market().observeQuotes().collect { rows ->
-                ticker.symbols = rows.map { it.symbol.uppercase() }.toSet()
-            }
-        }
-    }
-
     fun onForeground() {
         refresh()
     }
