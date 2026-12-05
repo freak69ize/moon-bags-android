@@ -148,7 +148,110 @@ class MarketRepository(
                 },
             )
             memes.await()
+            refreshListed(watchIds, fiat)
         }
+    }
+
+    private suspend fun refreshListed(watchIds: List<String>, fiat: String) {
+        val wanted = watchIds.filter { it.isNotBlank() && !it.startsWith("dex") }.toSet()
+        if (wanted.isEmpty()) return
+        val rows = db.market().quotes().filter { it.coinId in wanted }
+        if (rows.isEmpty()) return
+        val key = secrets.cmcKey()
+        val fresh = if (key.isNotBlank()) {
+            android.util.Log.i("MoonBags", "CMC list refresh using saved key")
+            runCatching { proQuotes(rows, fiat) }.getOrElse { error ->
+                android.util.Log.e("MoonBags", "CMC pro quotes failed: ${error.message}")
+                emptyMap()
+            }.ifEmpty {
+                android.util.Log.e("MoonBags", "CMC pro quotes empty, trying public quotes")
+                publicQuotes(rows, fiat)
+            }
+        } else {
+            android.util.Log.i("MoonBags", "CMC list refresh using default key")
+            publicQuotes(rows, fiat)
+        }
+        if (fresh.isEmpty()) {
+            android.util.Log.e("MoonBags", "CMC list refresh returned no quotes")
+            return
+        }
+        val now = System.currentTimeMillis()
+        db.market().upsertQuotes(
+            rows.map { row ->
+                val quote = fresh[row.coinId] ?: return@map row
+                row.copy(
+                    price = quote.first,
+                    change24h = quote.second,
+                    marketCap = if (quote.third > 0.0) quote.third else row.marketCap,
+                    currency = fiat,
+                    updatedAt = now,
+                )
+            },
+        )
+    }
+
+    private fun proQuotes(rows: List<QuoteEntity>, fiat: String): Map<String, Triple<Double, Double, Double>> {
+        val convert = fiat.uppercase()
+        val numeric = rows.filter { row ->
+            val id = row.coinId.removePrefix("cmc-")
+            row.coinId.startsWith("cmc-") && id.all { it.isDigit() }
+        }
+        val slugs = rows.filter { !it.coinId.startsWith("cmc-") && !it.coinId.startsWith("dex") }
+        val out = mutableMapOf<String, Triple<Double, Double, Double>>()
+        if (numeric.isNotEmpty()) {
+            val ids = numeric.joinToString(",") { it.coinId.removePrefix("cmc-") }
+            out += readProQuotes(cmc("https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?id=$ids&convert=$convert"), rows, convert)
+        }
+        if (slugs.isNotEmpty()) {
+            val slug = slugs.joinToString(",") { java.net.URLEncoder.encode(it.coinId, "UTF-8") }
+            out += readProQuotes(cmc("https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?slug=$slug&convert=$convert"), rows, convert)
+        }
+        return out
+    }
+
+    private fun readProQuotes(body: String, rows: List<QuoteEntity>, convert: String): Map<String, Triple<Double, Double, Double>> {
+        val data = JSONObject(body).optJSONObject("data") ?: return emptyMap()
+        val out = mutableMapOf<String, Triple<Double, Double, Double>>()
+        val keys = data.keys()
+        while (keys.hasNext()) {
+            val coin = data.optJSONObject(keys.next()) ?: continue
+            val id = coin.optInt("id")
+            val slug = coin.optString("slug")
+            val row = rows.find { stored ->
+                stored.coinId == slug || stored.coinId == id.toString() || stored.coinId == "cmc-$id"
+            } ?: continue
+            val quote = coin.optJSONObject("quote")?.optJSONObject(convert)
+                ?: coin.optJSONObject("quote")?.optJSONObject("USD")
+                ?: continue
+            val price = quote.optDouble("price")
+            if (!price.isFinite() || price <= 0.0) continue
+            val change = quote.optDouble("percent_change_24h")
+            val cap = quote.optDouble("market_cap")
+            out[row.coinId] = Triple(price, if (change.isFinite()) change else row.change24h, if (cap.isFinite()) cap else 0.0)
+        }
+        return out
+    }
+
+    private fun publicQuotes(rows: List<QuoteEntity>, fiat: String): Map<String, Triple<Double, Double, Double>> {
+        val listed = runCatching { cmcSpots(fiat) }.getOrElse { error ->
+            android.util.Log.e("MoonBags", "CMC listing failed: ${error.message}")
+            emptyMap()
+        }
+        val out = mutableMapOf<String, Triple<Double, Double, Double>>()
+        rows.forEach { row ->
+            val fromList = listed[row.symbol.uppercase()]
+            if (fromList != null) {
+                out[row.coinId] = fromList
+                return@forEach
+            }
+            val spot = runCatching { cmcByIdentity(row.coinId, fiat) }.getOrElse { error ->
+                android.util.Log.e("MoonBags", "CMC ${row.symbol} failed: ${error.message}")
+                null
+            }
+            if (spot != null) out[row.coinId] = spot
+            else android.util.Log.e("MoonBags", "CMC ${row.symbol} returned no quote")
+        }
+        return out
     }
 
     suspend fun trackWallet(chain: String, address: String) = withContext(Dispatchers.IO) {
