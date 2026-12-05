@@ -174,10 +174,7 @@ class MarketRepository(
             android.util.Log.i("MoonBags", "CMC list refresh using default key")
             publicQuotes(rows, fiat)
         }
-        if (fresh.isEmpty()) {
-            android.util.Log.e("MoonBags", "CMC list refresh returned no quotes")
-            return
-        }
+        if (fresh.isEmpty()) android.util.Log.e("MoonBags", "CMC list refresh returned no quotes")
         val now = System.currentTimeMillis()
         db.market().upsertQuotes(
             rows.map { row ->
@@ -186,22 +183,17 @@ class MarketRepository(
                     android.util.Log.e("MoonBags", "CMC ${row.symbol} facts failed: ${error.message}")
                     0.0 to ""
                 }
-                if (quote == null) {
-                    row.copy(
-                        volume24h = facts.first.takeIf { it > 0.0 } ?: row.volume24h,
-                        holders = facts.second.ifBlank { row.holders },
-                    )
-                } else {
-                    row.copy(
-                        price = quote.first,
-                        change24h = quote.second,
-                        marketCap = if (quote.third > 0.0) quote.third else row.marketCap,
-                        volume24h = facts.first.takeIf { it > 0.0 } ?: row.volume24h,
-                        holders = facts.second.ifBlank { row.holders },
-                        currency = fiat,
-                        updatedAt = now,
-                    )
-                }
+                val priced = if (quote == null) row else row.copy(
+                    price = quote.first,
+                    change24h = quote.second,
+                    marketCap = if (quote.third > 0.0) quote.third else row.marketCap,
+                    currency = fiat,
+                    updatedAt = now,
+                )
+                priced.copy(
+                    volume24h = facts.first.takeIf { it > 0.0 } ?: row.volume24h,
+                    holders = facts.second.ifBlank { row.holders },
+                )
             },
         )
     }
@@ -585,29 +577,36 @@ class MarketRepository(
     private fun tapeFacts(row: QuoteEntity): Pair<Double, String> {
         if (row.coinId.startsWith("dex")) {
             val volume = runCatching { widgetVolume(row.coinId, row.symbol, row.name) }.getOrDefault(0.0)
-            return volume to dexHolders(row.coinId)
+            val holders = dexHolders(row.coinId)
+            if (volume > 0.0 || holders.isNotBlank()) return volume to holders
         }
         val numeric = cmcNumericId(row.coinId)
         if (numeric.isBlank()) return 0.0 to ""
         val data = JSONObject(cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail?id=$numeric")).optJSONObject("data")
             ?: return 0.0 to ""
         val stats = data.optJSONObject("statistics")
-        var volume = 0.0
+        var volume = positive(stats, "volume24h", "volume24H", "volumeYesterday")
+        if (volume <= 0.0) volume = positive(data, "volume", "volume24h", "dexVolume", "cexVolume")
         val quotes = data.optJSONArray("quotes")
-        if (quotes != null) {
+        if (volume <= 0.0 && quotes != null) {
             for (index in 0 until quotes.length()) {
-                val value = quotes.optJSONObject(index)?.optDouble("volume24h") ?: continue
-                if (value.isFinite() && value > 0.0) {
-                    volume = value
-                    break
-                }
+                val quote = quotes.optJSONObject(index) ?: continue
+                val value = positive(quote, "volume24h", "volume24H")
+                if (value > 0.0 && (volume <= 0.0 || quote.optString("name").equals("USD", true))) volume = value
             }
         }
-        if (volume <= 0.0) volume = stats?.optDouble("volume24h")?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-        val holders = listOf("holders", "holderCount", "holdersCount").firstNotNullOfOrNull { key ->
-            stats?.optDouble(key)?.takeIf { it.isFinite() && it > 0.0 }
-        }?.toLong()?.toString().orEmpty()
-        return volume to holders
+        val holderBox = data.optJSONObject("holders")
+        val count = holderBox?.optDouble("holderCount")?.takeIf { it.isFinite() && it > 0.0 }
+            ?: holderBox?.optDouble("dailyActive")?.takeIf { it.isFinite() && it > 0.0 }
+            ?: data.optDouble("cdpTotalHolder").takeIf { it.isFinite() && it > 0.0 }
+        if (volume <= 0.0) android.util.Log.e("MoonBags", "CMC ${row.symbol} volume missing")
+        if (count == null) android.util.Log.e("MoonBags", "CMC ${row.symbol} holders missing")
+        return volume to (count?.toLong()?.toString().orEmpty())
+    }
+
+    private fun positive(source: org.json.JSONObject?, vararg keys: String): Double {
+        if (source == null) return 0.0
+        return keys.firstNotNullOfOrNull { key -> source.optDouble(key).takeIf { it.isFinite() && it > 0.0 } } ?: 0.0
     }
 
     private fun dexHolders(id: String): String {

@@ -341,7 +341,7 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
             }
             val shown = order.mapNotNull { id -> rows.find { it.coinId == id } }
             val card = parseHex(state.settings.cardColor).copy(alpha = state.settings.cardAlpha.coerceIn(0.08f, 1f))
-            val rowPx = with(LocalDensity.current) { 148.dp.toPx() }
+            val rowPx = with(LocalDensity.current) { 108.dp.toPx() }
             val dropIndex = if (dragStart < 0) -1 else (dragStart + kotlin.math.round(dragDy / rowPx).toInt()).coerceIn(0, (shown.size - 1).coerceAtLeast(0))
             Column(
                 Modifier
@@ -716,50 +716,48 @@ private fun WatchedRow(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    Text(
-                        quote.name,
-                        modifier = Modifier.weight(1f),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("Holders", color = muted, fontSize = 12.sp, maxLines = 1)
-                        Spacer(Modifier.height(2.dp))
-                        Text(countLabel(quote.holders), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Text(
+                            quote.name,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            lineHeight = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(tapePrice(quote.price, currency), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 17.sp, maxLines = 1)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                String.format("%.1f%%", kotlin.math.abs(quote.change24h)) + if (up) " ▲" else " ▼",
+                                color = change,
+                                fontSize = 13.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Text("Holders", color = muted, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
+                        Text(countLabel(quote.holders), color = Color.White, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
-                Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(tapePrice(quote.price, currency), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        String.format("%.1f%%", kotlin.math.abs(quote.change24h)) + if (up) " ▲" else " ▼",
-                        color = change,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Market Cap", color = muted, fontSize = 12.sp, maxLines = 1)
-                        Spacer(Modifier.height(2.dp))
-                        Text(CompactMoney.cap(quote.marketCap, currency), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Text("Market Cap", color = muted, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
+                        Text(CompactMoney.cap(quote.marketCap, currency), color = Color.White, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                        Text("24h Volume", color = muted, fontSize = 12.sp, maxLines = 1)
-                        Spacer(Modifier.height(2.dp))
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Text("24h Volume", color = muted, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
                         Text(
                             if (quote.volume24h > 0.0) CompactMoney.cap(quote.volume24h, currency) else "—",
                             color = Color.White,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                         )
