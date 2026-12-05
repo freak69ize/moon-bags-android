@@ -110,7 +110,12 @@ data class WidgetSnap(
     val strokeDp: Float = 2f,
 )
 
-private val WidgetFill = Color(0xFF121212).copy(alpha = 0.98f)
+private fun plateAlpha(stored: Float): Float {
+    val choices = floatArrayOf(0.94f, 0.92f, 0.90f, 0.88f, 0.86f)
+    return choices.firstOrNull { kotlin.math.abs(it - stored) < 0.004f } ?: 0.94f
+}
+
+private fun widgetFill(alpha: Float) = Color(0xFF121212).copy(alpha = alpha)
 private val Paper = Color(0xFFEFE8DC)
 private val White = Color(0xFFFFFFFF)
 private val Ink = Color(0xFF1D1B20)
@@ -166,7 +171,8 @@ object WidgetSnapshots {
         val holdings = graph.db.holdings().all()
         val raw = graph.media.decodeForWidget(config.backgroundPath, 640)
         val tint = runCatching { android.graphics.Color.parseColor(settings.widgetBorder) }.getOrDefault(0xFF3A3842.toInt())
-        val background = raw?.let { widgetPlate(it, tint, 0.98f, settings.widgetTint) }
+        val plate = plateAlpha(settings.widgetAlpha)
+        val background = raw?.let { widgetPlate(it, tint, plate, settings.widgetTint) }
         val coin = graph.db.market().quotes().find { it.coinId == config.coinId }
         val cmcLine = runCatching {
             parseCmcLine(graph.market.geckoSparkline(config.coinId, coin?.symbol.orEmpty(), coin?.name.orEmpty()))
@@ -174,7 +180,7 @@ object WidgetSnapshots {
         return render(config, settings.currency, settings.hideBalances, global, quotes, holdings, background)
             .copy(
                 spark = cmcLine,
-                alpha = 0.98f,
+                alpha = plate,
                 tapPackage = settings.tapPackage,
                 acrylic = config.acrylic,
                 acrylicHue = config.acrylicHue,
@@ -486,9 +492,9 @@ private fun Chrome(
         if (plate != null) {
             Image(provider = ImageProvider(plate), contentDescription = null, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         } else if (snap.acrylic) {
-            Box(modifier = GlanceModifier.fillMaxSize().background(ColorProvider(acrylicColor(snap.acrylicHue, snap.acrylicSat, snap.acrylicLight, 0.98f)))) {}
+            Box(modifier = GlanceModifier.fillMaxSize().background(ColorProvider(acrylicColor(snap.acrylicHue, snap.acrylicSat, snap.acrylicLight, snap.alpha)))) {}
         } else {
-            val fill = if (snap.fill.alpha > 0.004f) snap.fill.copy(alpha = 0.98f) else WidgetFill
+            val fill = if (snap.fill.alpha > 0.004f) snap.fill.copy(alpha = snap.alpha) else widgetFill(snap.alpha)
             Box(modifier = GlanceModifier.fillMaxSize().background(ColorProvider(fill))) {}
         }
         underlay()
@@ -599,13 +605,14 @@ class TotalMarketCapWidget : GlanceAppWidget() {
                 up = snap.up,
                 bitcoin = if (btc > 0.0) cmcSpot(btc, settings.currency) else "—",
                 xrp = if (xrp > 0.0) cmcSpot(xrp, settings.currency) else "—",
+                fillAlpha = snap.alpha,
             )
         }
     }
 }
 
 @Composable
-private fun MarketCapCard(cap: String, percent: String, up: Boolean, bitcoin: String, xrp: String) {
+private fun MarketCapCard(cap: String, percent: String, up: Boolean, bitcoin: String, xrp: String, fillAlpha: Float) {
     val settings = actionStartActivity(
         Intent(LocalContext.current, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -617,7 +624,7 @@ private fun MarketCapCard(cap: String, percent: String, up: Boolean, bitcoin: St
         modifier = GlanceModifier
             .fillMaxSize()
             .cornerRadius(18.dp)
-            .background(ColorProvider(WidgetFill)),
+            .background(ColorProvider(widgetFill(fillAlpha))),
     ) {
         Column(modifier = GlanceModifier.fillMaxSize().padding(10.dp)) {
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -766,7 +773,7 @@ private fun cardDollars(value: Double, currency: String): String {
 }
 
 @Composable
-private fun CoinCardLayout(card: CoinCard) {
+private fun CoinCardLayout(card: CoinCard, fillAlpha: Float) {
     val open = actionStartActivity(
         Intent(LocalContext.current, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -778,7 +785,7 @@ private fun CoinCardLayout(card: CoinCard) {
         modifier = GlanceModifier
             .fillMaxSize()
             .cornerRadius(18.dp)
-            .background(ColorProvider(WidgetFill)),
+            .background(ColorProvider(widgetFill(fillAlpha))),
     ) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
         Column(modifier = GlanceModifier.fillMaxWidth().padding(10.dp)) {
@@ -858,7 +865,7 @@ class SparklineWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snap = WidgetSnapshots.load(context, id, WidgetKinds.SPARK)
         val card = loadCoinCard(context, id, snap)
-        provideContent { CoinCardLayout(card) }
+        provideContent { CoinCardLayout(card, snap.alpha) }
     }
 }
 
@@ -868,7 +875,7 @@ class SparklineBarWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snap = WidgetSnapshots.load(context, id, WidgetKinds.SPARK_BAR)
         val card = loadCoinCard(context, id, snap)
-        provideContent { CoinCardLayout(card) }
+        provideContent { CoinCardLayout(card, snap.alpha) }
     }
 }
 

@@ -1148,8 +1148,8 @@ private fun StudioPage(state: DeskState, vm: MoonViewModel) {
     val sub = parseHex(settings.subtextColor)
     val card = parseHex(settings.cardColor).copy(alpha = settings.cardAlpha.coerceIn(0.08f, 1f))
     val shape = RoundedCornerShape(18.dp)
-    val levels = listOf(2, 3, 4, 5, 6)
-    val selected = levels.firstOrNull { kotlin.math.abs((1f - it / 100f) - settings.widgetAlpha) < 0.004f } ?: 2
+    val levels = listOf(6, 8, 10, 12, 14)
+    val selected = levels.firstOrNull { kotlin.math.abs((1f - it / 100f) - settings.widgetAlpha) < 0.004f } ?: 6
     val configs = state.widgets.map<WidgetConfigEntity, WidgetConfigEntity?> { it }.ifEmpty { listOf(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         configs.forEach { config ->
@@ -1204,7 +1204,7 @@ private fun opaque(hex: String): String {
 @Composable
 private fun WidgetPreview(settings: UserSettings, config: WidgetConfigEntity?, snap: WidgetSnap) {
     val shape = RoundedCornerShape(settings.radiusDp.dp)
-    val alpha = (1f - (listOf(2, 3, 4, 5, 6).firstOrNull { kotlin.math.abs((1f - it / 100f) - settings.widgetAlpha) < 0.004f } ?: 2) / 100f)
+    val alpha = (1f - (listOf(6, 8, 10, 12, 14).firstOrNull { kotlin.math.abs((1f - it / 100f) - settings.widgetAlpha) < 0.004f } ?: 6) / 100f)
     val border = parseHex(settings.widgetBorder)
     val fill = parseHex(settings.widgetFill)
     Box(Modifier.fillMaxWidth().height(168.dp)) {
