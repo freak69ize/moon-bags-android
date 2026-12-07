@@ -177,6 +177,10 @@ class MarketRepository(
             publicQuotes(rows, fiat, volumes)
         }
         if (fresh.isEmpty()) android.util.Log.e("MoonBags", "CMC list refresh returned no quotes")
+        val latest = runCatching { latestVolumes(rows) }.getOrElse { error ->
+            android.util.Log.e("MoonBags", "CMC volume failed: ${error.message}")
+            emptyMap()
+        }
         val now = System.currentTimeMillis()
         db.market().upsertQuotes(
             rows.map { row ->
@@ -193,7 +197,7 @@ class MarketRepository(
                     updatedAt = now,
                 )
                 priced.copy(
-                    volume24h = volumes[row.coinId] ?: 0.0,
+                    volume24h = latest[row.coinId] ?: 0.0,
                     holders = holders,
                 )
             },
@@ -247,9 +251,10 @@ class MarketRepository(
             if (!price.isFinite() || price <= 0.0) continue
             val change = quote.optDouble("percent_change_24h")
             val cap = quote.optDouble("market_cap")
-            val volume = quote.optDouble("volume_24h")
+            val usd = coin.optJSONObject("quote")?.optJSONObject("USD") ?: quote
+            val volume = amount(usd, "volume_24h", "volume24h")
             out[row.coinId] = Triple(price, if (change.isFinite()) change else row.change24h, if (cap.isFinite()) cap else 0.0)
-            volumes[row.coinId] = if (volume.isFinite() && volume > 0.0) volume else 0.0
+            volumes[row.coinId] = volume
         }
         return out
     }
@@ -283,6 +288,72 @@ class MarketRepository(
             }
         }
         return out
+    }
+
+    private fun latestVolumes(rows: List<QuoteEntity>): Map<String, Double> {
+        val targets = rows.filter { !it.coinId.startsWith("dex") }
+        if (targets.isEmpty()) return emptyMap()
+        val out = mutableMapOf<String, Double>()
+        val key = secrets.cmcKey().ifBlank { builtInCmcKey }
+        if (key.isNotBlank()) {
+            val keyed = mutableMapOf<String, Double>()
+            runCatching { proQuotes(targets, "usd", keyed) }.onFailure { error ->
+                android.util.Log.e("MoonBags", "CMC volume quotes failed: ${error.message}")
+            }
+            keyed.forEach { (id, volume) -> if (volume > 0.0) out[id] = volume }
+        }
+        val missing = targets.filter { (out[it.coinId] ?: 0.0) <= 0.0 }
+        if (missing.isNotEmpty()) out.putAll(publicUsdVolumes(missing))
+        android.util.Log.i("MoonBags", "CMC volume filled ${out.size} of ${targets.size}")
+        return out
+    }
+
+    private fun publicUsdVolumes(rows: List<QuoteEntity>): Map<String, Double> {
+        val idToCoin = linkedMapOf<String, String>()
+        rows.forEach { row ->
+            val numeric = cmcNumericId(row.coinId)
+            if (numeric.isNotBlank()) idToCoin[numeric] = row.coinId
+        }
+        if (idToCoin.isEmpty()) return emptyMap()
+        val body = cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/quote/latest?id=${idToCoin.keys.joinToString(",")}&convertId=2781")
+        val list = JSONObject(body).optJSONArray("data") ?: return emptyMap()
+        val out = mutableMapOf<String, Double>()
+        for (index in 0 until list.length()) {
+            val coin = list.optJSONObject(index) ?: continue
+            val coinId = idToCoin[coin.optInt("id").toString()]
+                ?: rows.find { it.coinId == coin.optString("slug") }?.coinId
+                ?: continue
+            val volume = usdQuoteVolume(coin.optJSONArray("quotes"))
+            if (volume > 0.0) out[coinId] = volume
+        }
+        return out
+    }
+
+    private fun usdQuoteVolume(quotes: org.json.JSONArray?): Double {
+        if (quotes == null) return 0.0
+        var fallback = 0.0
+        for (index in 0 until quotes.length()) {
+            val quote = quotes.optJSONObject(index) ?: continue
+            val value = amount(quote, "volume_24h", "volume24h")
+            val name = quote.optString("name")
+            if (name.equals("USD", true) || name == "2781") return value
+            if (fallback <= 0.0 && value > 0.0) fallback = value
+        }
+        return fallback
+    }
+
+    private fun amount(source: org.json.JSONObject?, vararg keys: String): Double {
+        if (source == null) return 0.0
+        for (key in keys) {
+            if (!source.has(key) || source.isNull(key)) continue
+            val number = when (val value = source.opt(key)) {
+                is Number -> value.toDouble()
+                is String -> value.replace(",", "").toDoubleOrNull()
+                else -> null
+            }
+            if (number != null && number.isFinite() && number > 0.0) return number
+        }
+        return 0.0
     }
 
     suspend fun trackWallet(chain: String, address: String) = withContext(Dispatchers.IO) {
