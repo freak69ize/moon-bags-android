@@ -251,12 +251,9 @@ class MarketRepository(
             if (!price.isFinite() || price <= 0.0) continue
             val change = quote.optDouble("percent_change_24h")
             val cap = quote.optDouble("market_cap")
-            val usd = coin.optJSONObject("quote")?.optJSONObject("USD") ?: quote
-            val (field, volume) = volumeField(usd, coin.optString("symbol"))
+            val volume = readUsdVolume(coin.optString("symbol"), quoteParent(coin))
             out[row.coinId] = Triple(price, if (change.isFinite()) change else row.change24h, if (cap.isFinite()) cap else 0.0)
             volumes[row.coinId] = volume
-            if (volume <= 0.0) android.util.Log.e("MoonBags", "CMC ${coin.optString("symbol")} volume missing. quote fields=${jsonKeys(usd)}")
-            else android.util.Log.i("MoonBags", "CMC ${coin.optString("symbol")} volume field=$field")
         }
         return out
     }
@@ -322,61 +319,74 @@ class MarketRepository(
         }
         if (idToCoin.isEmpty()) return emptyMap()
         val body = cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/quote/latest?id=${idToCoin.keys.joinToString(",")}&convertId=2781")
+        android.util.Log.i("MoonBags", "CMC quotes/latest bytes=${body.length}")
         val root = JSONObject(body)
-        val list = root.optJSONArray("data")
-        if (list == null) {
-            android.util.Log.e("MoonBags", "CMC volume payload keys=${jsonKeys(root)} data=${root.opt("data")?.javaClass?.simpleName}")
-            return emptyMap()
-        }
+        val list = root.optJSONArray("data") ?: org.json.JSONArray().put(root.optJSONObject("data") ?: JSONObject())
         val out = mutableMapOf<String, Double>()
         for (index in 0 until list.length()) {
             val coin = list.optJSONObject(index) ?: continue
             val coinId = idToCoin[coin.optInt("id").toString()]
                 ?: rows.find { it.coinId == coin.optString("slug") }?.coinId
                 ?: continue
-            val quotes = coin.optJSONArray("quotes")
-            val quote = usdQuoteObject(quotes)
-            val (field, volume) = volumeField(quote, coin.optString("symbol"))
-            if (volume > 0.0) {
-                android.util.Log.i("MoonBags", "CMC ${coin.optString("symbol")} volume field=$field")
-                out[coinId] = volume
-            } else {
-                android.util.Log.e("MoonBags", "CMC ${coin.optString("symbol")} volume missing. quote fields=${jsonKeys(quote)} coin fields=${jsonKeys(coin)}")
-            }
+            val volume = readUsdVolume(coin.optString("symbol").ifBlank { coinId }, quoteParent(coin))
+            if (volume > 0.0) out[coinId] = volume
         }
         return out
     }
 
-    private fun usdQuoteObject(quotes: org.json.JSONArray?): org.json.JSONObject? {
-        if (quotes == null) return null
-        var fallback: org.json.JSONObject? = null
+    private fun quoteParent(coin: org.json.JSONObject): org.json.JSONObject {
+        coin.optJSONObject("quote")?.let { return it }
+        val parent = org.json.JSONObject()
+        val quotes = coin.optJSONArray("quotes") ?: return parent
         for (index in 0 until quotes.length()) {
             val quote = quotes.optJSONObject(index) ?: continue
             val name = quote.optString("name")
-            if (name.equals("USD", true) || name == "2781") return quote
-            if (fallback == null) fallback = quote
+            if (name.equals("USD", true)) parent.put("USD", quote)
+            if (name == "2781") parent.put("2781", quote)
         }
-        return fallback
+        return parent
     }
 
-    private fun volumeField(quote: org.json.JSONObject?, symbol: String): Pair<String, Double> {
-        if (quote == null) return "" to 0.0
-        val named = listOf("volume_24h", "volume24h", "volume24H", "volume")
-        for (key in named) {
-            val number = amount(quote, key)
-            if (number > 0.0) return key to number
+    private fun readUsdVolume(symbol: String, parent: org.json.JSONObject): Double {
+        val usd = parent.optJSONObject("USD")
+        val numbered = parent.optJSONObject("2781")
+        logUsdQuote(symbol, usd ?: numbered)
+        val fromUsd = amount(usd, "volume24h")
+        if (fromUsd > 0.0) return fromUsd
+        val fromId = amount(numbered, "volume24h")
+        if (fromId > 0.0) return fromId
+        val fromSnake = amount(usd, "volume_24h")
+        if (fromSnake > 0.0) return fromSnake
+        val fromSnakeId = amount(numbered, "volume_24h")
+        if (fromSnakeId > 0.0) return fromSnakeId
+        val scan = usd ?: numbered
+        if (scan != null) {
+            val keys = scan.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (!key.contains("volume", ignoreCase = true)) continue
+                val number = amount(scan, key)
+                if (number > 0.0) return number
+            }
         }
+        android.util.Log.e("MoonBags", "CMC $symbol volume missing. quote=${usd ?: numbered ?: parent}")
+        return 0.0
+    }
+
+    private fun logUsdQuote(symbol: String, quote: org.json.JSONObject?) {
+        if (quote == null) {
+            android.util.Log.e("MoonBags", "CMC $symbol USD quote missing")
+            return
+        }
+        android.util.Log.i("MoonBags", "CMC $symbol USD quote keys=${jsonKeys(quote)}")
+        android.util.Log.i("MoonBags", "CMC $symbol volume24h=${quote.opt("volume24h")} volume_24h=${quote.opt("volume_24h")}")
         val keys = quote.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            if (!key.contains("vol", ignoreCase = true)) continue
-            val number = amount(quote, key)
-            if (number > 0.0) {
-                android.util.Log.i("MoonBags", "CMC $symbol volume field=$key")
-                return key to number
+            if (key.contains("volume", ignoreCase = true)) {
+                android.util.Log.i("MoonBags", "CMC $symbol volume key=$key raw=${quote.opt(key)}")
             }
         }
-        return "" to 0.0
     }
 
     private fun jsonKeys(value: org.json.JSONObject?): String {
@@ -404,7 +414,7 @@ class MarketRepository(
             val number = when (val value = source.opt(key)) {
                 is Number -> value.toDouble()
                 is String -> value.replace(",", "").toDoubleOrNull()
-                else -> null
+                else -> value?.toString()?.replace(",", "")?.toDoubleOrNull()
             }
             if (number != null && number.isFinite() && number > 0.0) return number
         }
