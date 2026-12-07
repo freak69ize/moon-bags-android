@@ -160,28 +160,30 @@ class MarketRepository(
         if (wanted.isEmpty()) return
         val rows = db.market().quotes().filter { it.coinId in wanted }
         if (rows.isEmpty()) return
-        val key = secrets.cmcKey()
+        val key = secrets.cmcKey().ifBlank { builtInCmcKey }
+        val volumes = mutableMapOf<String, Double>()
         val fresh = if (key.isNotBlank()) {
             android.util.Log.i("MoonBags", "CMC list refresh using saved key")
-            runCatching { proQuotes(rows, fiat) }.getOrElse { error ->
+            runCatching { proQuotes(rows, fiat, volumes) }.getOrElse { error ->
                 android.util.Log.e("MoonBags", "CMC pro quotes failed: ${error.message}")
                 emptyMap()
             }.ifEmpty {
                 android.util.Log.e("MoonBags", "CMC pro quotes empty, trying public quotes")
-                publicQuotes(rows, fiat)
+                volumes.clear()
+                publicQuotes(rows, fiat, volumes)
             }
         } else {
             android.util.Log.i("MoonBags", "CMC list refresh using default key")
-            publicQuotes(rows, fiat)
+            publicQuotes(rows, fiat, volumes)
         }
         if (fresh.isEmpty()) android.util.Log.e("MoonBags", "CMC list refresh returned no quotes")
         val now = System.currentTimeMillis()
         db.market().upsertQuotes(
             rows.map { row ->
                 val quote = fresh[row.coinId]
-                val facts = runCatching { tapeFacts(row) }.getOrElse { error ->
-                    android.util.Log.e("MoonBags", "CMC ${row.symbol} facts failed: ${error.message}")
-                    0.0 to ""
+                val holders = runCatching { dexHolderCount(row) }.getOrElse { error ->
+                    android.util.Log.e("MoonBags", "CMC ${row.symbol} holders failed: ${error.message}")
+                    ""
                 }
                 val priced = if (quote == null) row else row.copy(
                     price = quote.first,
@@ -191,14 +193,14 @@ class MarketRepository(
                     updatedAt = now,
                 )
                 priced.copy(
-                    volume24h = facts.first.takeIf { it > 0.0 } ?: row.volume24h,
-                    holders = facts.second.ifBlank { row.holders },
+                    volume24h = volumes[row.coinId] ?: 0.0,
+                    holders = holders,
                 )
             },
         )
     }
 
-    private fun proQuotes(rows: List<QuoteEntity>, fiat: String): Map<String, Triple<Double, Double, Double>> {
+    private fun proQuotes(rows: List<QuoteEntity>, fiat: String, volumes: MutableMap<String, Double>): Map<String, Triple<Double, Double, Double>> {
         val convert = fiat.uppercase()
         val numeric = rows.filter { row ->
             val id = row.coinId.removePrefix("cmc-")
@@ -208,21 +210,31 @@ class MarketRepository(
         val out = mutableMapOf<String, Triple<Double, Double, Double>>()
         if (numeric.isNotEmpty()) {
             val ids = numeric.joinToString(",") { it.coinId.removePrefix("cmc-") }
-            out += readProQuotes(cmc("https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?id=$ids&convert=$convert"), rows, convert)
+            out += readProQuotes(cmc("https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?id=$ids&convert=$convert"), rows, convert, volumes)
         }
         if (slugs.isNotEmpty()) {
             val slug = slugs.joinToString(",") { java.net.URLEncoder.encode(it.coinId, "UTF-8") }
-            out += readProQuotes(cmc("https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?slug=$slug&convert=$convert"), rows, convert)
+            out += readProQuotes(cmc("https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?slug=$slug&convert=$convert"), rows, convert, volumes)
         }
         return out
     }
 
-    private fun readProQuotes(body: String, rows: List<QuoteEntity>, convert: String): Map<String, Triple<Double, Double, Double>> {
+    private fun readProQuotes(
+        body: String,
+        rows: List<QuoteEntity>,
+        convert: String,
+        volumes: MutableMap<String, Double>,
+    ): Map<String, Triple<Double, Double, Double>> {
         val data = JSONObject(body).optJSONObject("data") ?: return emptyMap()
         val out = mutableMapOf<String, Triple<Double, Double, Double>>()
         val keys = data.keys()
         while (keys.hasNext()) {
-            val coin = data.optJSONObject(keys.next()) ?: continue
+            val raw = data.opt(keys.next())
+            val coin = when (raw) {
+                is JSONObject -> raw
+                is org.json.JSONArray -> raw.optJSONObject(0)
+                else -> null
+            } ?: continue
             val id = coin.optInt("id")
             val slug = coin.optString("slug")
             val row = rows.find { stored ->
@@ -235,13 +247,16 @@ class MarketRepository(
             if (!price.isFinite() || price <= 0.0) continue
             val change = quote.optDouble("percent_change_24h")
             val cap = quote.optDouble("market_cap")
+            val volume = quote.optDouble("volume_24h")
             out[row.coinId] = Triple(price, if (change.isFinite()) change else row.change24h, if (cap.isFinite()) cap else 0.0)
+            volumes[row.coinId] = if (volume.isFinite() && volume > 0.0) volume else 0.0
         }
         return out
     }
 
-    private fun publicQuotes(rows: List<QuoteEntity>, fiat: String): Map<String, Triple<Double, Double, Double>> {
-        val listed = runCatching { cmcSpots(fiat) }.getOrElse { error ->
+    private fun publicQuotes(rows: List<QuoteEntity>, fiat: String, volumes: MutableMap<String, Double>): Map<String, Triple<Double, Double, Double>> {
+        val bySymbol = mutableMapOf<String, Double>()
+        val listed = runCatching { cmcSpots(fiat, bySymbol) }.getOrElse { error ->
             android.util.Log.e("MoonBags", "CMC listing failed: ${error.message}")
             emptyMap()
         }
@@ -250,14 +265,22 @@ class MarketRepository(
             val fromList = listed[row.symbol.uppercase()]
             if (fromList != null) {
                 out[row.coinId] = fromList
+                volumes[row.coinId] = bySymbol[row.symbol.uppercase()] ?: 0.0
                 return@forEach
             }
             val spot = runCatching { cmcByIdentity(row.coinId, fiat) }.getOrElse { error ->
                 android.util.Log.e("MoonBags", "CMC ${row.symbol} failed: ${error.message}")
                 null
             }
-            if (spot != null) out[row.coinId] = spot
-            else android.util.Log.e("MoonBags", "CMC ${row.symbol} returned no quote")
+            if (spot != null) {
+                out[row.coinId] = spot
+                volumes[row.coinId] = runCatching { detailVolume(row.coinId) }.getOrElse { error ->
+                    android.util.Log.e("MoonBags", "CMC ${row.symbol} volume failed: ${error.message}")
+                    0.0
+                }
+            } else {
+                android.util.Log.e("MoonBags", "CMC ${row.symbol} returned no quote")
+            }
         }
         return out
     }
@@ -518,7 +541,7 @@ class MarketRepository(
         listed + extra
     }
 
-    private fun cmcSpots(currency: String): Map<String, Triple<Double, Double, Double>> = runCatching {
+    private fun cmcSpots(currency: String, volumes: MutableMap<String, Double>? = null): Map<String, Triple<Double, Double, Double>> = runCatching {
         val convert = currency.uppercase()
         val body = cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/listing?start=1&limit=200&sortBy=market_cap&sortType=desc&convert=$convert&cryptoType=all&tagType=all&audited=false")
         val list = JSONObject(body).getJSONObject("data").getJSONArray("cryptoCurrencyList")
@@ -527,7 +550,10 @@ class MarketRepository(
                 val coin = list.getJSONObject(index)
                 val symbol = coin.optString("symbol").uppercase()
                 val quote = cmcQuote(coin.optJSONArray("quotes"), convert) ?: continue
-                if (symbol.isNotBlank() && quote.first > 0) put(symbol, quote)
+                if (symbol.isNotBlank() && quote.first > 0) {
+                    put(symbol, quote)
+                    volumes?.set(symbol, cmcQuoteVolume(coin.optJSONArray("quotes"), convert))
+                }
             }
         }
     }.getOrDefault(emptyMap())
@@ -572,6 +598,107 @@ class MarketRepository(
         val change = row.optDouble("percentChange24h")
         val cap = row.optDouble("marketCap")
         return Triple(price, if (change.isFinite()) change else 0.0, if (cap.isFinite()) cap else 0.0)
+    }
+
+    private fun cmcQuoteVolume(quotes: org.json.JSONArray?, convert: String): Double {
+        if (quotes == null || quotes.length() == 0) return 0.0
+        var chosen: org.json.JSONObject? = null
+        for (index in 0 until quotes.length()) {
+            val row = quotes.optJSONObject(index) ?: continue
+            val name = row.optString("name")
+            if (name.equals(convert, true) || name.equals("USD", true) && chosen == null) chosen = row
+            if (name.equals(convert, true)) {
+                chosen = row
+                break
+            }
+        }
+        val row = chosen ?: quotes.optJSONObject(0) ?: return 0.0
+        val volume = row.optDouble("volume24h").takeIf { it.isFinite() && it > 0.0 }
+            ?: row.optDouble("volume_24h").takeIf { it.isFinite() && it > 0.0 }
+            ?: 0.0
+        return volume
+    }
+
+    private fun detailVolume(id: String): Double {
+        val numeric = cmcNumericId(id)
+        if (numeric.isBlank()) return 0.0
+        val data = JSONObject(cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail?id=$numeric")).optJSONObject("data") ?: return 0.0
+        val fromQuote = cmcQuoteVolume(data.optJSONArray("quotes"), "USD")
+        if (fromQuote > 0.0) return fromQuote
+        return data.optJSONObject("statistics")?.optDouble("volume24h")?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+    }
+
+    private fun dexHolderCount(row: QuoteEntity): String {
+        val identity = tokenIdentity(row) ?: return ""
+        val platform = java.net.URLEncoder.encode(identity.first, "UTF-8")
+        val address = java.net.URLEncoder.encode(identity.second, "UTF-8")
+        val path = "/v1/dex/holders/count?platform=$platform&tokenAddress=$address"
+        val key = secrets.cmcKey().ifBlank { builtInCmcKey }
+        val body = if (key.isNotBlank()) {
+            runCatching { cmc("https://pro-api.coinmarketcap.com$path") }.getOrElse { error ->
+                android.util.Log.e("MoonBags", "CMC ${row.symbol} holders key failed: ${error.message}")
+                cmc("https://pro-api.coinmarketcap.com/public-api$path")
+            }
+        } else {
+            cmc("https://pro-api.coinmarketcap.com/public-api$path")
+        }
+        val data = JSONObject(body).opt("data") ?: return ""
+        val raw = when (data) {
+            is JSONObject -> listOf("count", "holderCount", "holders").firstNotNullOfOrNull { keyName ->
+                when (val value = data.opt(keyName)) {
+                    is Number -> value.toString()
+                    is String -> value
+                    else -> null
+                }
+            }.orEmpty()
+            is Number -> data.toString()
+            is String -> data
+            else -> ""
+        }
+        val number = raw.replace(",", "").toDoubleOrNull() ?: return ""
+        if (!number.isFinite() || number <= 0.0) return ""
+        return number.toLong().toString()
+    }
+
+    private fun tokenIdentity(row: QuoteEntity): Pair<String, String>? {
+        val id = row.coinId
+        if (id.startsWith("dexsol-")) return "solana" to dexAddress(id)
+        if (id.startsWith("dexbase-")) return "base" to dexAddress(id)
+        if (id.startsWith("dex-")) {
+            val rest = id.removePrefix("dex-")
+            val platform = rest.substringBefore("-")
+            val address = rest.substringAfter("-")
+            if (platform.isNotBlank() && address.isNotBlank()) return dexPlatform(platform) to address
+        }
+        val numeric = cmcNumericId(id)
+        if (numeric.isBlank()) return null
+        val data = JSONObject(cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail?id=$numeric")).optJSONObject("data") ?: return null
+        val platforms = data.optJSONArray("platforms")
+        if (platforms != null) {
+            for (index in 0 until platforms.length()) {
+                val item = platforms.optJSONObject(index) ?: continue
+                val address = item.optString("contractAddress").ifBlank { item.optString("contract_address") }
+                val platform = dexPlatform(item.optString("contractPlatform").ifBlank { item.optString("platform") })
+                if (address.isNotBlank() && platform.isNotBlank()) return platform to address
+            }
+        }
+        return null
+    }
+
+    private fun dexPlatform(raw: String): String {
+        val text = raw.lowercase()
+        return when {
+            "solana" in text -> "solana"
+            "base" in text -> "base"
+            "bnb" in text || "bep20" in text || "binance" in text -> "bsc"
+            "ethereum" in text || text == "eth" -> "ethereum"
+            "polygon" in text -> "polygon"
+            "arbitrum" in text -> "arbitrum"
+            "avalanche" in text -> "avalanche"
+            "tron" in text -> "tron"
+            text.isBlank() -> ""
+            else -> text.trim().replace(" ", "-")
+        }
     }
 
     private fun tapeFacts(row: QuoteEntity): Pair<Double, String> {
@@ -645,17 +772,21 @@ class MarketRepository(
                         null
                     }
                     val spark = runCatching { memeSpark(row.coinId) }.getOrDefault("").ifBlank { row.sparkline }
-                    val facts = runCatching { tapeFacts(row) }.getOrElse { error ->
-                        android.util.Log.e("MoonBags", "CMC ${row.symbol} facts failed: ${error.message}")
-                        0.0 to ""
+                    val holders = if (row.coinId.startsWith("dex")) {
+                        runCatching { dexHolderCount(row) }.getOrElse { error ->
+                            android.util.Log.e("MoonBags", "CMC ${row.symbol} holders failed: ${error.message}")
+                            ""
+                        }
+                    } else {
+                        row.holders
                     }
                     row.copy(
                         price = fresh?.price?.takeIf { it > 0 } ?: row.price,
                         marketCap = fresh?.marketCap?.takeIf { it > 0 } ?: row.marketCap,
                         change24h = fresh?.change24h ?: row.change24h,
                         sparkline = spark,
-                        volume24h = facts.first.takeIf { it > 0.0 } ?: row.volume24h,
-                        holders = facts.second.ifBlank { row.holders },
+                        volume24h = row.volume24h,
+                        holders = holders,
                         imageUrl = logoFor(row.coinId, fresh?.image?.ifBlank { row.imageUrl.orEmpty() } ?: row.imageUrl.orEmpty()).ifBlank { row.imageUrl },
                         currency = fiat,
                         updatedAt = now,
