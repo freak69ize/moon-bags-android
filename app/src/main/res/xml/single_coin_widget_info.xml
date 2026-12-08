@@ -12,6 +12,8 @@
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/coin_widget"
     android:previewLayout="@layout/coin_widget"
+    android:initialKeyguardLayout="@layout/coin_widget"
     android:configure="com.moonbags.app.ui.config.WidgetConfigureActivity"
-    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional"
+    android:widgetCategory="home_screen|keyguard"
     android:description="@string/widget_tile_desc" />
