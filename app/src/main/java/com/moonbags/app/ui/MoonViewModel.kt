@@ -37,6 +37,8 @@ class MoonViewModel(app: Application) : AndroidViewModel(app) {
     private val error = MutableStateFlow<String?>(null)
     private val notice = MutableStateFlow<String?>(null)
 
+    val volumeNotes = graph.market.volumeRaw
+
     val state = combine(graph.settings.flow, refreshing, error, notice) { settings, busy, err, note ->
         Quad(settings, busy, err, note)
     }.flatMapLatest { quad ->

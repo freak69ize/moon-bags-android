@@ -24,6 +24,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 
 class MarketRepository(
@@ -32,6 +33,7 @@ class MarketRepository(
     private val accounts: AccountClients = AccountClients(),
 ) {
     private val builtInCmcKey = ""
+    val volumeRaw = MutableStateFlow<Map<String, String>>(emptyMap())
     suspend fun remember(hit: SearchCoinDto, currency: String) = withContext(Dispatchers.IO) {
         if (hit.id.startsWith("cmc-") || hit.id.startsWith("dex")) {
             pinMeme(hit, currency)
@@ -153,6 +155,86 @@ class MarketRepository(
         runCatching { refreshListed(watchIds, fiat) }.onFailure { error ->
             android.util.Log.e("MoonBags", "CMC list refresh failed: ${error.message}")
         }
+        runCatching { forceCardVolumes(watchIds) }.onFailure { error ->
+            android.util.Log.e("MoonBagsVol", "volume pass failed: ${error.message}")
+        }
+    }
+
+    private suspend fun forceCardVolumes(watchIds: List<String>) {
+        val wanted = watchIds.filter { it.isNotBlank() }.toSet()
+        val rows = db.market().quotes().filter { it.coinId in wanted }
+        if (rows.isEmpty()) return
+        val notes = mutableMapOf<String, String>()
+        val next = rows.map { row ->
+            val (volume, raw) = coinQuoteVolume(row)
+            if (volume > 0.0) row.copy(volume24h = volume) else {
+                notes[row.coinId] = raw
+                row.copy(volume24h = 0.0)
+            }
+        }
+        db.market().upsertQuotes(next)
+        volumeRaw.value = notes
+    }
+
+    private fun coinQuoteVolume(row: QuoteEntity): Pair<Double, String> {
+        val numeric = runCatching { cmcNumericId(row.coinId) }.getOrDefault("")
+        if (numeric.isBlank()) {
+            val text = "no cmc id for ${row.coinId}"
+            android.util.Log.i("MoonBagsVol", "${row.symbol} $text")
+            return 0.0 to text
+        }
+        val key = secrets.cmcKey().ifBlank { builtInCmcKey }
+        val body = runCatching {
+            if (key.isNotBlank()) {
+                cmc("https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?id=$numeric&convert=USD")
+            } else {
+                cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/quote/latest?id=$numeric&convertId=2781")
+            }
+        }.getOrElse { error ->
+            val text = error.message?.take(800) ?: "quotes/latest failed"
+            android.util.Log.e("MoonBagsVol", "${row.symbol} $text")
+            return 0.0 to text
+        }
+        val raw = usdQuoteText(body)
+        android.util.Log.i("MoonBagsVol", "${row.symbol} $raw")
+        return firstVolumeNumber(raw) to raw
+    }
+
+    private fun usdQuoteText(body: String): String {
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return body.take(800)
+        val data = root.opt("data") ?: return body.take(800)
+        val coin = when (data) {
+            is org.json.JSONArray -> data.optJSONObject(0)
+            is JSONObject -> {
+                val nested = data.keys().asSequence().firstOrNull()?.let { data.opt(it) }
+                when (nested) {
+                    is JSONObject -> if (nested.has("quote") || nested.has("quotes") || nested.has("id")) nested else data
+                    is org.json.JSONArray -> nested.optJSONObject(0)
+                    else -> data
+                }
+            }
+            else -> null
+        } ?: return body.take(800)
+        val parent = quoteParent(coin)
+        val usd = parent.optJSONObject("USD") ?: parent.optJSONObject("2781") ?: parent
+        return usd.toString()
+    }
+
+    private fun firstVolumeNumber(quoteJson: String): Double {
+        val quote = runCatching { JSONObject(quoteJson) }.getOrNull() ?: return 0.0
+        val preferred = listOf("volume24h", "volume_24h", "vol_24h", "volume24H", "volume")
+        for (key in preferred) {
+            val number = amount(quote, key)
+            if (number > 0.0) return number
+        }
+        val keys = quote.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (!key.contains("vol", ignoreCase = true)) continue
+            val number = amount(quote, key)
+            if (number > 0.0) return number
+        }
+        return 0.0
     }
 
     private suspend fun refreshListed(watchIds: List<String>, fiat: String) {
