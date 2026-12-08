@@ -940,8 +940,20 @@ class RefreshAction : ActionCallback {
 
 private fun Context.widgetPulse(done: Boolean) {
     runCatching {
-        val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator ?: return
+        val vibrator = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager).defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        } ?: return
         if (!vibrator.hasVibrator()) return
+        if (!done && android.os.Build.VERSION.SDK_INT >= 33) {
+            vibrator.vibrate(
+                android.os.VibrationEffect.createOneShot(18, 70),
+                android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_NOTIFICATION),
+            )
+            return
+        }
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             val effect = if (done) android.os.VibrationEffect.EFFECT_TICK else android.os.VibrationEffect.EFFECT_CLICK
             vibrator.vibrate(android.os.VibrationEffect.createPredefined(effect))
