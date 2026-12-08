@@ -842,7 +842,7 @@ private fun CoinCardLayout(card: CoinCard, fillAlpha: Float) {
                 Column(modifier = GlanceModifier.defaultWeight()) {
                     Text("24h Volume", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
                     Spacer(modifier = GlanceModifier.height(2.dp))
-                    Text(card.volume, style = TextStyle(color = ColorProvider(White), fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                    Text(card.volume, style = TextStyle(color = ColorProvider(White), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                 }
             }
         }
