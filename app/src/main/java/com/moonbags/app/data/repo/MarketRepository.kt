@@ -164,25 +164,23 @@ class MarketRepository(
         val wanted = watchIds.filter { it.isNotBlank() }.toSet()
         val rows = db.market().quotes().filter { it.coinId in wanted }
         if (rows.isEmpty()) return
-        val notes = mutableMapOf<String, String>()
         val next = rows.map { row ->
-            val (volume, raw) = coinQuoteVolume(row)
-            if (volume > 0.0) row.copy(volume24h = volume) else {
-                notes[row.coinId] = raw
-                row.copy(volume24h = 0.0)
-            }
+            val volume = coinQuoteVolume(row)
+            row.copy(volume24h = volume)
         }
         db.market().upsertQuotes(next)
-        volumeRaw.value = notes
+        volumeRaw.value = emptyMap()
     }
 
-    private fun coinQuoteVolume(row: QuoteEntity): Pair<Double, String> {
-        val numeric = runCatching { cmcNumericId(row.coinId) }.getOrDefault("")
-        if (numeric.isBlank()) {
-            val text = "no cmc id for ${row.coinId}"
-            android.util.Log.i("MoonBagsVol", "${row.symbol} $text")
-            return 0.0 to text
+    private fun coinQuoteVolume(row: QuoteEntity): Double {
+        if (row.coinId.startsWith("dex")) {
+            return runCatching { geckoContractVolume(row.coinId) }.getOrElse { error ->
+                android.util.Log.e("MoonBagsVol", "${row.symbol} gecko volume failed: ${error.message}")
+                0.0
+            }
         }
+        val numeric = runCatching { cmcNumericId(row.coinId) }.getOrDefault("")
+        if (numeric.isBlank()) return 0.0
         val key = secrets.cmcKey().ifBlank { builtInCmcKey }
         val body = runCatching {
             if (key.isNotBlank()) {
@@ -191,13 +189,45 @@ class MarketRepository(
                 cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/quote/latest?id=$numeric&convertId=2781")
             }
         }.getOrElse { error ->
-            val text = error.message?.take(800) ?: "quotes/latest failed"
-            android.util.Log.e("MoonBagsVol", "${row.symbol} $text")
-            return 0.0 to text
+            android.util.Log.e("MoonBagsVol", "${row.symbol} ${error.message}")
+            return 0.0
         }
         val raw = usdQuoteText(body)
         android.util.Log.i("MoonBagsVol", "${row.symbol} $raw")
-        return firstVolumeNumber(raw) to raw
+        return firstVolumeNumber(raw)
+    }
+
+    private fun geckoContractVolume(id: String): Double {
+        val address = dexAddress(id)
+        val network = dexNetwork(id)
+        if (address.isBlank() || network.isBlank()) return 0.0
+        val token = runCatching {
+            val body = geckoGet("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address")
+            val attrs = JSONObject(body).optJSONObject("data")?.optJSONObject("attributes")
+            h24Volume(attrs?.optJSONObject("volume_usd"))
+        }.getOrDefault(0.0)
+        if (token > 0.0) return token
+        val pools = geckoGet("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address/pools?page=1")
+        val pool = JSONObject(pools).optJSONArray("data")?.optJSONObject(0)?.optJSONObject("attributes")
+        return h24Volume(pool?.optJSONObject("volume_usd"))
+    }
+
+    private fun h24Volume(box: org.json.JSONObject?): Double = jsonAmount(box, "h24")
+
+    private fun dexNetwork(id: String): String {
+        val raw = when {
+            id.startsWith("dexsol-") -> "solana"
+            id.startsWith("dexbase-") -> "base"
+            id.startsWith("dex-") -> id.removePrefix("dex-").substringBefore("-")
+            else -> ""
+        }
+        return when (raw.lowercase()) {
+            "ethereum", "eth" -> "eth"
+            "binance-smart-chain", "bnb", "bsc" -> "bsc"
+            "polygon", "matic" -> "polygon_pos"
+            "avalanche", "avax" -> "avax"
+            else -> raw.lowercase()
+        }
     }
 
     private fun usdQuoteText(body: String): String {

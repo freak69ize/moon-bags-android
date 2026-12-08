@@ -757,12 +757,12 @@ private fun WatchedRow(
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         Text("24h Volume", color = muted, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
                         Text(
-                            if (quote.volume24h > 0.0) CompactMoney.cap(quote.volume24h, currency) else volumeNote.ifBlank { "—" },
+                            if (quote.volume24h > 0.0) CompactMoney.cap(quote.volume24h, currency) else "—",
                             color = Color.White,
-                            fontSize = if (quote.volume24h > 0.0) 12.sp else 9.sp,
-                            lineHeight = if (quote.volume24h > 0.0) 14.sp else 11.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.Medium,
-                            maxLines = if (quote.volume24h > 0.0) 1 else 8,
+                            maxLines = 1,
                         )
                     }
                 }
