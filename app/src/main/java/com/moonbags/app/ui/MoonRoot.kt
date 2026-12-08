@@ -341,6 +341,7 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
             }
             val shown = order.mapNotNull { id -> rows.find { it.coinId == id } }
             val volumeNotes by vm.volumeNotes.collectAsStateWithLifecycle()
+            val cardVolumes by vm.cardVolumes.collectAsStateWithLifecycle()
             val card = parseHex(state.settings.cardColor).copy(alpha = state.settings.cardAlpha.coerceIn(0.08f, 1f))
             val rowPx = with(LocalDensity.current) { 108.dp.toPx() }
             val dropIndex = if (dragStart < 0) -1 else (dragStart + kotlin.math.round(dragDy / rowPx).toInt()).coerceIn(0, (shown.size - 1).coerceAtLeast(0))
@@ -370,6 +371,7 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                         sub,
                         card,
                         volumeNote = volumeNotes[quote.coinId].orEmpty(),
+                        volume = cardVolumes[quote.coinId] ?: quote.volume24h,
                         dragging = dragging,
                         lift = if (dragging) dragDy else animatedShift,
                         onOpen = {
@@ -611,6 +613,7 @@ private fun WatchedRow(
     sub: Color,
     card: Color,
     volumeNote: String = "",
+    volume: Double = quote.volume24h,
     dragging: Boolean,
     lift: Float,
     onOpen: () -> Unit,
@@ -757,7 +760,7 @@ private fun WatchedRow(
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(0.dp)) {
                         Text("24h Volume", color = muted, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
                         Text(
-                            if (quote.volume24h > 0.0) CompactMoney.cap(quote.volume24h, currency) else "—",
+                            if (volume > 0.0) CompactMoney.cap(volume, currency) else "—",
                             color = Color.White,
                             fontSize = 12.sp,
                             lineHeight = 14.sp,

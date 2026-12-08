@@ -34,6 +34,7 @@ class MarketRepository(
 ) {
     private val builtInCmcKey = ""
     val volumeRaw = MutableStateFlow<Map<String, String>>(emptyMap())
+    val cardVolumes = MutableStateFlow<Map<String, Double>>(emptyMap())
     suspend fun remember(hit: SearchCoinDto, currency: String) = withContext(Dispatchers.IO) {
         if (hit.id.startsWith("cmc-") || hit.id.startsWith("dex")) {
             pinMeme(hit, currency)
@@ -164,8 +165,12 @@ class MarketRepository(
         val wanted = watchIds.filter { it.isNotBlank() }.toSet()
         val rows = db.market().quotes().filter { it.coinId in wanted }
         if (rows.isEmpty()) return
+        val found = cardVolumes.value.toMutableMap()
         val next = rows.map { row ->
             val volume = coinQuoteVolume(row)
+            if (volume > 0.0) found[row.coinId] = volume else found.remove(row.coinId)
+            cardVolumes.value = found.toMap()
+            android.util.Log.i("MoonBagsVol", "saved ${row.symbol} $volume")
             row.copy(volume24h = volume)
         }
         db.market().upsertQuotes(next)
@@ -1053,7 +1058,11 @@ class MarketRepository(
                 }
             }.map { it.await() }
         }
-        db.market().upsertQuotes(next)
+        val live = db.market().quotes().associate { it.coinId to it.volume24h }
+        db.market().upsertQuotes(next.map { item ->
+            val kept = live[item.coinId] ?: 0.0
+            if (kept > item.volume24h) item.copy(volume24h = kept) else item
+        })
     }
 
     private fun memeLive(id: String): SearchCoinDto? = runCatching {
