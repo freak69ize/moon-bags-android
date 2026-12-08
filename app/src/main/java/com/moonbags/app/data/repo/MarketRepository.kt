@@ -202,6 +202,11 @@ class MarketRepository(
         return firstVolumeNumber(raw)
     }
 
+    fun screenerVolume(coinId: String): Double {
+        if (!coinId.startsWith("dex")) return 0.0
+        return runCatching { dexScreenerVolume(coinId) }.getOrDefault(0.0)
+    }
+
     private fun dexScreenerVolume(id: String): Double {
         val address = dexAddress(id)
         if (address.isBlank()) return 0.0

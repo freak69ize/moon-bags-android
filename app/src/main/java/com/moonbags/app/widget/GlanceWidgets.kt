@@ -751,7 +751,16 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
     val coinId = graph.db.widgets().get(appWidgetId)?.coinId?.takeIf { it.isNotBlank() } ?: savedCoin ?: "bitcoin"
     val quote = graph.db.market().quotes().find { it.coinId == coinId }
     val currency = quote?.currency?.ifBlank { "usd" } ?: "usd"
-    val facts = runCatching { graph.market.widgetVolume(coinId, quote?.symbol.orEmpty(), quote?.name.orEmpty()) }.getOrDefault(0.0)
+    val fetched = runCatching { graph.market.screenerVolume(coinId) }.getOrDefault(0.0)
+    val stored = graph.market.cardVolumes.value[coinId] ?: quote?.volume24h ?: 0.0
+    val facts = when {
+        fetched > 0.0 -> fetched
+        coinId.startsWith("dex") -> stored
+        else -> {
+            val listed = runCatching { graph.market.widgetVolume(coinId, quote?.symbol.orEmpty(), quote?.name.orEmpty()) }.getOrDefault(0.0)
+            if (listed > 0.0) listed else stored
+        }
+    }
     val name = quote?.name?.ifBlank { null } ?: snap.title
     val percentNumber = snap.secondary.removePrefix("+").removePrefix("-").removeSuffix("%").toDoubleOrNull()
     val percent = if (percentNumber != null) String.format(java.util.Locale.US, "%.1f%%", kotlin.math.abs(percentNumber)) else snap.secondary.removePrefix("+").removePrefix("-")
@@ -762,7 +771,7 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
         percent = percent,
         up = snap.up,
         cap = cardDollars(quote?.marketCap ?: 0.0, currency),
-        volume = cardDollars(facts, currency),
+        volume = CompactMoney.cap(facts, currency),
         spark = spark,
     )
 }
