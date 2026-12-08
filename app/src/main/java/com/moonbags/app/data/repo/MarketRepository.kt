@@ -174,8 +174,8 @@ class MarketRepository(
 
     private fun coinQuoteVolume(row: QuoteEntity): Double {
         if (row.coinId.startsWith("dex")) {
-            return runCatching { geckoContractVolume(row.coinId) }.getOrElse { error ->
-                android.util.Log.e("MoonBagsVol", "${row.symbol} gecko volume failed: ${error.message}")
+            return runCatching { dexScreenerVolume(row.coinId) }.getOrElse { error ->
+                android.util.Log.e("MoonBagsVol", "${row.symbol} ${error.message}")
                 0.0
             }
         }
@@ -195,6 +195,17 @@ class MarketRepository(
         val raw = usdQuoteText(body)
         android.util.Log.i("MoonBagsVol", "${row.symbol} $raw")
         return firstVolumeNumber(raw)
+    }
+
+    private fun dexScreenerVolume(id: String): Double {
+        val address = dexAddress(id)
+        if (address.isBlank()) return 0.0
+        val url = "https://api.dexscreener.com/latest/dex/tokens/$address"
+        android.util.Log.i("MoonBagsVol", url)
+        val pair = JSONObject(getJson(url)).optJSONArray("pairs")?.optJSONObject(0)
+        val volume = jsonAmount(pair?.optJSONObject("volume"), "h24")
+        android.util.Log.i("MoonBagsVol", "volume=$volume")
+        return volume
     }
 
     private fun geckoContractVolume(id: String): Double {
