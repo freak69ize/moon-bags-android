@@ -120,6 +120,8 @@ class MoonViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun coinStats(hit: SearchCoinDto) = graph.market.coinStats(hit)
 
+    suspend fun detailSeries(hit: SearchCoinDto, range: String) = graph.market.detailSeries(hit, range)
+
     suspend fun searchMemes(query: String, chain: String): List<SearchCoinDto> = graph.market.searchMemes(query, chain)
 
     fun addWatched(hit: SearchCoinDto) = launchIo("Added ${hit.symbol}") {

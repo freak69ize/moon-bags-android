@@ -812,6 +812,8 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
     var capAxis by remember(hit.id) { mutableStateOf(false) }
     var scrub by remember(hit.id) { mutableFloatStateOf(-1f) }
     var range by remember(hit.id) { mutableStateOf("24H") }
+    var rangeCaps by remember(hit.id) { mutableStateOf<List<Double>>(emptyList()) }
+    var rangePrices by remember(hit.id) { mutableStateOf<List<Double>>(emptyList()) }
     var detailRefreshing by remember(hit.id) { mutableStateOf(false) }
     val refreshingDetail by rememberUpdatedState(detailRefreshing)
     var detailPull by remember(hit.id) { mutableFloatStateOf(0f) }
@@ -850,6 +852,13 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
             .getOrNull()
             ?.also { if (it.error.isNotBlank()) failed = it.error }
     }
+    LaunchedEffect(hit.id, range) {
+        val next = runCatching { vm.detailSeries(hit, range) }.getOrNull()
+        if (next != null && (next.second.size >= 2 || next.first.size >= 2)) {
+            rangePrices = next.first
+            rangeCaps = if (next.second.size >= 2) next.second else next.first
+        }
+    }
     val price = stats?.price?.takeIf { it > 0 } ?: hit.price
     val cap = stats?.marketCap?.takeIf { it > 0 } ?: hit.marketCap
     val priceSeries = when {
@@ -858,7 +867,9 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
         else -> emptyList()
     }
     val chartSeries = when {
+        rangeCaps.size >= 2 -> rangeCaps
         capAxis && (stats?.caps?.size ?: 0) >= 2 -> stats?.caps.orEmpty()
+        (stats?.caps?.size ?: 0) >= 2 -> stats?.caps.orEmpty()
         priceSeries.size >= 2 -> priceSeries
         else -> emptyList()
     }
@@ -879,10 +890,10 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
             }
             TextButton(onClick = onAdd) { Text("Add", color = Color.White) }
         }
-        Text(CompactMoney.price(if (scrubIndex >= 0 && !capAxis) chartSeries[scrubIndex] else price, currency), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+        Text(CompactMoney.price(if (scrubIndex >= 0 && !capAxis && scrubIndex <= rangePrices.lastIndex) rangePrices[scrubIndex] else price, currency), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
         Text((if (hit.change24h >= 0) "+" else "") + String.format("%.2f%%", hit.change24h), color = if (hit.change24h >= 0) Color(0xFF3DDC84) else Color(0xFFFF6B81))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("15m", "1H", "24H", "1W", "All").forEach { label ->
+            listOf("15 min", "1H", "24H", "1W", "All Time").forEach { label ->
                 FilterChip(
                     selected = range == label,
                     onClick = { range = label },
@@ -890,8 +901,8 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
                 )
             }
         }
-        Box(Modifier.fillMaxWidth().height(280.dp)) {
-            DetailChart(chartSeries, if (capAxis) emptyList() else stats?.candles.orEmpty(), hit.change24h >= 0, candles, scrub, sub) { scrub = it }
+        Box(Modifier.fillMaxWidth().padding(horizontal = (-16).dp).height(280.dp)) {
+            DetailChart(chartSeries, if (capAxis) emptyList() else stats?.candles.orEmpty(), hit.change24h >= 0, candles, scrub, currency) { scrub = it }
             if (chartSeries.size < 2) {
                 Text(
                     chartNote ?: "Loading chart",
@@ -903,14 +914,14 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
             }
         }
         StatRow("Market cap", moneyOrDash(cap, currency))
-        StatRow("24h volume", moneyOrDash(stats?.volume ?: 0.0, currency))
+        StatRow("24h volume", if ((stats?.volume ?: 0.0) > 0.0) CompactMoney.cap(stats?.volume ?: 0.0, currency) else "—")
         StatRow("Circulating supply", countOrDash(stats?.circulating ?: 0.0))
         StatRow("All-time high", moneyOrDash(stats?.ath ?: 0.0, currency))
         StatRow("Trading activity", textOrDash(stats?.activity ?: ""))
         StatRow("Typical hold time", textOrDash(stats?.holdTime ?: ""))
         StatRow("Popularity rank", if ((stats?.rank ?: 0) > 0) "#${stats?.rank}" else "—")
         StatRow("Mintable", mintableOrDash(stats?.mintable ?: ""))
-        StatRow("Holders", countTextOrDash(stats?.holders ?: ""))
+        StatRow("Holders", countLabel(stats?.holders ?: ""))
         StatRow("Network", networkName(stats?.network?.ifBlank { hit.chain } ?: hit.chain))
         StatRow("Contract", textOrDash(stats?.contract ?: ""))
     }
@@ -995,17 +1006,18 @@ private fun DetailChart(
     up: Boolean,
     candles: Boolean,
     scrub: Float,
-    outline: Color,
+    currency: String,
     onScrub: (Float) -> Unit,
 ) {
     val color = if (up) Color(0xFF3DDC84) else Color(0xFFFF6B81)
+    val minValue = if (candles && bars.size >= 2) bars.minOf { it.low } else values.minOrNull() ?: 0.0
+    val maxValue = (if (candles && bars.size >= 2) bars.maxOf { it.high } else values.maxOrNull() ?: 0.0).let { if (it == minValue) it + 1 else it }
+    val midValue = (minValue + maxValue) / 2.0
+    Row(Modifier.fillMaxWidth().height(280.dp)) {
     Canvas(
         Modifier
-            .fillMaxWidth()
-            .height(280.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.Black)
-            .border(1.dp, outline, RoundedCornerShape(16.dp))
+            .weight(1f)
+            .fillMaxHeight()
             .pointerInput(values) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -1018,10 +1030,10 @@ private fun DetailChart(
             },
     ) {
         if (values.size < 2 && bars.size < 2) return@Canvas
-        val min = (if (candles && bars.size >= 2) bars.minOf { it.low } else values.min())
-        val max = (if (candles && bars.size >= 2) bars.maxOf { it.high } else values.max()).let { if (it == min) it + 1 else it }
-        val left = 8.dp.toPx()
-        val right = size.width - 8.dp.toPx()
+        val min = minValue
+        val max = maxValue
+        val left = 0f
+        val right = size.width
         val top = 12.dp.toPx()
         val bottom = size.height - 12.dp.toPx()
         fun yOf(value: Double) = bottom - ((value - min) / (max - min)).toFloat() * (bottom - top)
@@ -1032,7 +1044,6 @@ private fun DetailChart(
                 val y = yOf(value)
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            // line only — no fill under it
             drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
         } else {
             val chunks = if (bars.size >= 2) bars else {
@@ -1053,6 +1064,18 @@ private fun DetailChart(
         if (scrub >= 0f) {
             val x = left + scrub.coerceIn(0f, 1f) * (right - left)
             drawLine(Color.White.copy(alpha = 0.7f), Offset(x, top), Offset(x, bottom), strokeWidth = 1.dp.toPx())
+        }
+    }
+        if (values.size >= 2 || bars.size >= 2) {
+            Column(
+                Modifier.width(76.dp).fillMaxHeight().padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End,
+            ) {
+                listOf(maxValue, midValue, minValue).forEach { mark ->
+                    Text(CompactMoney.cap(mark, currency), color = Color(0xFF8E8E93), fontSize = 11.sp, maxLines = 1)
+                }
+            }
         }
     }
 }

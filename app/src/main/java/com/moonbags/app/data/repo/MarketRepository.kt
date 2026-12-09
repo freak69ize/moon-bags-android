@@ -1130,8 +1130,11 @@ class MarketRepository(
             take { solanaMint(contract, current) }
             take { terminalHolders(contract, current) }
         }
+        val facts = runCatching { sameCardFacts(hit) }.getOrDefault(0.0 to "")
         val ready = current.prices.size >= 2
         current.copy(
+            volume = facts.first.takeIf { it > 0.0 } ?: current.volume,
+            holders = facts.second.ifBlank { current.holders },
             activity = "—",
             holdTime = "—",
             rank = 0,
@@ -1139,6 +1142,145 @@ class MarketRepository(
             caps = current.caps.ifEmpty { scaledCaps(current.prices, current.price, current.marketCap) },
             error = if (ready) "" else failures.lastOrNull() ?: "No price history returned",
         )
+    }
+
+    private fun sameCardFacts(hit: SearchCoinDto): Pair<Double, String> {
+        val row = db.market().quotes().find { it.coinId == hit.id } ?: QuoteEntity(
+            coinId = hit.id,
+            symbol = hit.symbol,
+            name = hit.name,
+            price = hit.price,
+            marketCap = hit.marketCap,
+            change24h = hit.change24h,
+            sparkline = hit.spark,
+            imageUrl = hit.image,
+            currency = "usd",
+            updatedAt = 0L,
+        )
+        val volume = if (hit.id.startsWith("dex")) {
+            screenerVolume(hit.id).takeIf { it > 0.0 } ?: row.volume24h
+        } else {
+            runCatching { detailVolume(hit.id) }.getOrDefault(0.0).takeIf { it > 0.0 } ?: row.volume24h
+        }
+        val holders = runCatching { dexHolderCount(row) }.getOrDefault("")
+            .ifBlank { if (hit.id.startsWith("dex")) runCatching { dexHolders(hit.id) }.getOrDefault("") else "" }
+            .ifBlank { row.holders }
+        return volume to holders
+    }
+
+    suspend fun detailSeries(hit: SearchCoinDto, range: String): Pair<List<Double>, List<Double>> = withContext(Dispatchers.IO) {
+        val raw = runCatching {
+            when {
+                hit.id.startsWith("dex") -> terminalRange(hit, range)
+                else -> {
+                    val numeric = runCatching { cmcNumericId(hit.id) }.getOrDefault("")
+                    if (numeric.isNotBlank()) cmcRangeSeries(numeric, range) else geckoIdRange(hit.id, range)
+                }
+            }
+        }.getOrDefault(emptyList<Double>() to emptyList())
+        val prices = raw.first
+        val caps = raw.second.ifEmpty { scaledCaps(prices, hit.price, hit.marketCap) }
+        thinAligned(prices, caps)
+    }
+
+    private fun cmcRangeSeries(id: String, range: String): Pair<List<Double>, List<Double>> {
+        val apiRange = when (range) {
+            "1W", "1w" -> "7D"
+            "All", "All Time" -> "ALL"
+            else -> "1D"
+        }
+        val body = cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail/chart?id=$id&range=$apiRange")
+        val points = JSONObject(body).optJSONObject("data")?.optJSONObject("points") ?: return emptyList<Double>() to emptyList()
+        val rows = mutableListOf<Triple<Long, Double, Double>>()
+        val keys = points.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val stamp = key.toLongOrNull() ?: continue
+            val values = points.optJSONObject(key)?.optJSONArray("v") ?: continue
+            val price = values.optDouble(0)
+            val cap = values.optDouble(2)
+            if (price > 0.0) rows += Triple(stamp, price, if (cap.isFinite() && cap > 0.0) cap else 0.0)
+        }
+        if (rows.size < 2) return emptyList<Double>() to emptyList()
+        rows.sortBy { it.first }
+        val last = rows.last().first
+        val window = when (range) {
+            "15 min", "15m" -> 15 * 60L
+            "1H", "1h" -> 60 * 60L
+            else -> Long.MAX_VALUE
+        }
+        val kept = if (window == Long.MAX_VALUE) rows else rows.filter { last - it.first <= window }.ifEmpty { rows.takeLast(4) }
+        val caps = kept.map { it.third }
+        return kept.map { it.second } to if (caps.count { it > 0.0 } >= 2) caps else emptyList()
+    }
+
+    private fun geckoIdRange(id: String, range: String): Pair<List<Double>, List<Double>> {
+        val days = when (range) {
+            "1W", "1w" -> "7"
+            "All", "All Time" -> "max"
+            else -> "1"
+        }
+        val root = JSONObject(getJson("https://api.coingecko.com/api/v3/coins/$id/market_chart?vs_currency=usd&days=$days"))
+        val prices = timedSeries(root.optJSONArray("prices"))
+        val caps = timedSeries(root.optJSONArray("market_caps"))
+        val last = prices.lastOrNull()?.first ?: return emptyList<Double>() to emptyList()
+        val window = when (range) {
+            "15 min", "15m" -> 15 * 60_000L
+            "1H", "1h" -> 60 * 60_000L
+            else -> Long.MAX_VALUE
+        }
+        val keptPrices = if (window == Long.MAX_VALUE) prices else prices.filter { last - it.first <= window }
+        val keptCaps = if (window == Long.MAX_VALUE) caps else caps.filter { last - it.first <= window }
+        return keptPrices.map { it.second } to keptCaps.map { it.second }
+    }
+
+    private fun timedSeries(array: org.json.JSONArray?): List<Pair<Long, Double>> {
+        if (array == null) return emptyList()
+        return List(array.length()) { index ->
+            val row = array.optJSONArray(index)
+            (row?.optLong(0) ?: 0L) to (row?.optDouble(1) ?: 0.0)
+        }.filter { it.second > 0.0 }
+    }
+
+    private fun terminalRange(hit: SearchCoinDto, range: String): Pair<List<Double>, List<Double>> {
+        val address = dexAddress(hit.id)
+        val network = dexNetwork(hit.id)
+        if (address.isBlank() || network.isBlank()) return emptyList<Double>() to emptyList()
+        val spec = when (range) {
+            "15 min", "15m" -> Triple("minute", 1, 15)
+            "1H", "1h" -> Triple("minute", 1, 60)
+            "24H" -> Triple("hour", 1, 24)
+            "1W", "1w" -> Triple("hour", 1, 168)
+            else -> Triple("day", 1, 1000)
+        }
+        val pools = getJson("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address/pools?page=1")
+        val pool = JSONObject(pools).optJSONArray("data")?.optJSONObject(0) ?: return emptyList<Double>() to emptyList()
+        val poolId = pool.optJSONObject("attributes")?.optString("address").orEmpty()
+            .ifBlank { pool.optString("id").substringAfter("_") }
+        if (poolId.isBlank()) return emptyList<Double>() to emptyList()
+        val bars = getJson("https://api.geckoterminal.com/api/v2/networks/$network/pools/$poolId/ohlcv/${spec.first}?aggregate=${spec.second}&limit=${spec.third}&currency=usd")
+        val list = JSONObject(bars).optJSONObject("data")?.optJSONObject("attributes")?.optJSONArray("ohlcv_list") ?: return emptyList<Double>() to emptyList()
+        val closes = List(list.length()) { index -> list.optJSONArray(index)?.optDouble(4) ?: Double.NaN }
+            .filter { it > 0.0 && !it.isNaN() }
+            .reversed()
+        if (closes.size < 2) return emptyList<Double>() to emptyList()
+        val token = runCatching {
+            JSONObject(getJson("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address")).optJSONObject("data")?.optJSONObject("attributes")
+        }.getOrNull()
+        val price = token?.optString("price_usd")?.toDoubleOrNull() ?: hit.price
+        val cap = token?.optString("market_cap_usd")?.toDoubleOrNull()
+            ?: token?.optString("fdv_usd")?.toDoubleOrNull()
+            ?: hit.marketCap
+        return closes to scaledCaps(closes, price, cap)
+    }
+
+    private fun thinAligned(prices: List<Double>, caps: List<Double>, max: Int = 180): Pair<List<Double>, List<Double>> {
+        val size = maxOf(prices.size, caps.size)
+        if (size <= max) return prices to caps
+        val step = size / max.toDouble()
+        val indexes = List(max) { (it * step).toInt().coerceAtMost(size - 1) }
+        fun pick(list: List<Double>) = if (list.size < 2) list else indexes.map { list[it.coerceAtMost(list.lastIndex)] }
+        return pick(prices) to pick(caps)
     }
 
     private fun mergeStats(base: CoinStats, next: CoinStats) = base.copy(
