@@ -1012,6 +1012,7 @@ private fun Modifier.fullBleed(extra: Dp): Modifier = layout { measurable, const
     }
 }
 
+@Composable
 private fun DetailChart(
     values: List<Double>,
     bars: List<com.moonbags.app.data.repo.Ohlc>,
