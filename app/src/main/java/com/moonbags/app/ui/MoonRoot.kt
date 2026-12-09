@@ -32,7 +32,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.withTimeoutOrNull
-import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -96,6 +96,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -901,7 +902,7 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
                 )
             }
         }
-        Box(Modifier.fillMaxWidth().padding(horizontal = (-16).dp).height(280.dp)) {
+        Box(Modifier.fillMaxWidth().fullBleed(16.dp).height(280.dp)) {
             DetailChart(chartSeries, if (capAxis) emptyList() else stats?.candles.orEmpty(), hit.change24h >= 0, candles, scrub, currency) { scrub = it }
             if (chartSeries.size < 2) {
                 Text(
@@ -1000,6 +1001,16 @@ private fun networkName(raw: String): String {
 }
 
 @Composable
+private fun Modifier.fullBleed(extra: Dp): Modifier = layout { measurable, constraints ->
+    val extraPx = extra.roundToPx()
+    val parentWidth = constraints.maxWidth
+    val childWidth = if (parentWidth == androidx.compose.ui.unit.Constraints.Infinity) parentWidth else parentWidth + extraPx * 2
+    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = childWidth))
+    layout(parentWidth, placeable.height) {
+        placeable.place(-extraPx, 0)
+    }
+}
+
 private fun DetailChart(
     values: List<Double>,
     bars: List<com.moonbags.app.data.repo.Ohlc>,
