@@ -1130,7 +1130,11 @@ class MarketRepository(
             take { solanaMint(contract, current) }
             take { terminalHolders(contract, current) }
         }
-        val facts = runCatching { sameCardFacts(hit) }.getOrDefault(0.0 to "")
+        val facts = try {
+            sameCardFacts(hit)
+        } catch (_: Exception) {
+            0.0 to ""
+        }
         val ready = current.prices.size >= 2
         current.copy(
             volume = facts.first.takeIf { it > 0.0 } ?: current.volume,
@@ -1144,7 +1148,7 @@ class MarketRepository(
         )
     }
 
-    private fun sameCardFacts(hit: SearchCoinDto): Pair<Double, String> {
+    private suspend fun sameCardFacts(hit: SearchCoinDto): Pair<Double, String> {
         val row = db.market().quotes().find { it.coinId == hit.id } ?: QuoteEntity(
             coinId = hit.id,
             symbol = hit.symbol,
