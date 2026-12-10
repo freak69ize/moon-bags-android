@@ -63,6 +63,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Slider
@@ -736,15 +737,24 @@ private fun WatchedRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(tapePrice(quote.price, currency), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 17.sp, maxLines = 1)
+                        Row(Modifier.height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                tapePrice(quote.price, currency),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                lineHeight = 15.sp,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1,
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 String.format("%.1f%%", kotlin.math.abs(quote.change24h)) + if (up) " ▲" else " ▼",
                                 color = change,
                                 fontSize = 13.sp,
-                                lineHeight = 15.sp,
+                                lineHeight = 13.sp,
                                 fontWeight = FontWeight.Medium,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = 1,
                             )
                         }

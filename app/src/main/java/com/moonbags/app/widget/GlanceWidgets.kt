@@ -41,6 +41,7 @@ import androidx.glance.layout.Column
 import androidx.glance.layout.ColumnScope
 import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -649,14 +650,18 @@ private fun MarketCapCard(cap: String, percent: String, up: Boolean, bitcoin: St
                 )
             }
             Spacer(modifier = GlanceModifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(cap, style = TextStyle(color = ColorProvider(White), fontSize = 18.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+            Row(modifier = GlanceModifier.height(26.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = GlanceModifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                    Text(cap, style = TextStyle(color = ColorProvider(White), fontSize = 18.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                }
                 Spacer(modifier = GlanceModifier.width(8.dp))
-                Text(
-                    percent + if (up) " ▲" else " ▼",
-                    style = TextStyle(color = ColorProvider(change), fontSize = 15.sp, fontWeight = FontWeight.Medium),
-                    maxLines = 1,
-                )
+                Box(modifier = GlanceModifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                    Text(
+                        percent + if (up) " ▲" else " ▼",
+                        style = TextStyle(color = ColorProvider(change), fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                        maxLines = 1,
+                    )
+                }
             }
             Spacer(modifier = GlanceModifier.height(8.dp))
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -821,14 +826,18 @@ private fun CoinCardLayout(card: CoinCard, fillAlpha: Float) {
                     )
                 }
                 Spacer(modifier = GlanceModifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(card.price, style = TextStyle(color = ColorProvider(White), fontSize = 18.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                Row(modifier = GlanceModifier.height(26.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = GlanceModifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                        Text(card.price, style = TextStyle(color = ColorProvider(White), fontSize = 18.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                    }
                     Spacer(modifier = GlanceModifier.width(8.dp))
-                    Text(
-                        card.percent + if (card.up) " ▲" else " ▼",
-                        style = TextStyle(color = ColorProvider(change), fontSize = 15.sp, fontWeight = FontWeight.Medium),
-                        maxLines = 1,
-                    )
+                    Box(modifier = GlanceModifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                        Text(
+                            card.percent + if (card.up) " ▲" else " ▼",
+                            style = TextStyle(color = ColorProvider(change), fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             Spacer(modifier = GlanceModifier.height(8.dp))
