@@ -447,8 +447,7 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                     .width(sheetWidth)
                     .height(76.dp + (maxHeight - 76.dp) * progress)
                     .clip(RoundedCornerShape(if (progress > 0.92f) 0.dp else 28.dp))
-                    .background(parseHex(state.settings.searchBarColor).copy(alpha = state.settings.searchBarAlpha.coerceIn(0.15f, 1f)))
-                    .border(1.dp, Color.White.copy(alpha = state.settings.pillBorderAlpha.coerceIn(0f, 1f)), RoundedCornerShape(if (progress > 0.92f) 0.dp else 28.dp)),
+                    .background(parseHex(state.settings.searchBarColor).copy(alpha = state.settings.searchBarAlpha.coerceIn(0.15f, 1f))),
             ) {
                 Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 12.dp + statusTop * progress, bottom = 12.dp)) {
                     val dragPill = Modifier.holdToDrag(
@@ -486,8 +485,7 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                             },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Outlined.Search, contentDescription = null, tint = Color.White, modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp).size(20.dp))
-                            Text("SEARCH COINMARKETCAP", color = Color(0xFFC7C7CC), fontSize = 15.sp)
+                            Text("SEARCH", color = Color(0xFFC7C7CC), fontSize = 15.sp)
                         }
                     }
                     if (progress > 0.08f) {
@@ -737,13 +735,13 @@ private fun WatchedRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Row(Modifier.height(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 tapePrice(quote.price, currency),
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
-                                lineHeight = 15.sp,
+                                lineHeight = 20.sp,
                                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = 1,
                             )
@@ -752,7 +750,7 @@ private fun WatchedRow(
                                 String.format("%.1f%%", kotlin.math.abs(quote.change24h)) + if (up) " ▲" else " ▼",
                                 color = change,
                                 fontSize = 13.sp,
-                                lineHeight = 13.sp,
+                                lineHeight = 20.sp,
                                 fontWeight = FontWeight.Medium,
                                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = 1,
