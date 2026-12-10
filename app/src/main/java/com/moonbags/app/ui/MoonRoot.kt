@@ -927,8 +927,6 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
         StatRow("24h volume", if ((stats?.volume ?: 0.0) > 0.0) CompactMoney.cap(stats?.volume ?: 0.0, currency) else "—")
         StatRow("Circulating supply", countOrDash(stats?.circulating ?: 0.0))
         StatRow("All-time high", moneyOrDash(stats?.ath ?: 0.0, currency))
-        StatRow("Trading activity", textOrDash(stats?.activity ?: ""))
-        StatRow("Typical hold time", textOrDash(stats?.holdTime ?: ""))
         StatRow("Popularity rank", if ((stats?.rank ?: 0) > 0) "#${stats?.rank}" else "—")
         StatRow("Mintable", mintableOrDash(stats?.mintable ?: ""))
         StatRow("Holders", countLabel(stats?.holders ?: ""))

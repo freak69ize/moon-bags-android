@@ -1135,17 +1135,69 @@ class MarketRepository(
         } catch (_: Exception) {
             0.0 to ""
         }
+        val extra = runCatching { pageFacts(hit) }.getOrDefault(Triple(0.0, 0, ""))
         val ready = current.prices.size >= 2
         current.copy(
             volume = facts.first.takeIf { it > 0.0 } ?: current.volume,
             holders = facts.second.ifBlank { current.holders },
+            ath = extra.first.takeIf { it > 0.0 } ?: current.ath,
+            rank = extra.second.takeIf { it > 0 } ?: current.rank,
+            network = extra.third.ifBlank { current.network },
             activity = "—",
             holdTime = "—",
-            rank = 0,
             candles = current.candles.ifEmpty { candlesFrom(current.prices) },
             caps = current.caps.ifEmpty { scaledCaps(current.prices, current.price, current.marketCap) },
             error = if (ready) "" else failures.lastOrNull() ?: "No price history returned",
         )
+    }
+
+    private fun pageFacts(hit: SearchCoinDto): Triple<Double, Int, String> {
+        val numeric = when {
+            hit.id.startsWith("cmc-") -> hit.id.removePrefix("cmc-").takeIf { it.all(Char::isDigit) }.orEmpty()
+            hit.id.startsWith("dex") -> ""
+            else -> runCatching { cmcNumericId(hit.id) }.getOrDefault("")
+        }
+        var ath = 0.0
+        var rank = 0
+        if (numeric.isNotBlank()) {
+            runCatching {
+                val body = cmc("https://pro-api.coinmarketcap.com/v2/cryptocurrency/price-performance-stats/latest?id=$numeric")
+                val data = JSONObject(body).optJSONObject("data")
+                val coin = data?.optJSONObject(numeric) ?: data?.let { box ->
+                    val keys = box.keys()
+                    if (keys.hasNext()) box.optJSONObject(keys.next()) else null
+                }
+                val quote = coin?.optJSONObject("periods")?.optJSONObject("all_time")?.optJSONObject("quote")
+                val high = quote?.optJSONObject("USD")?.optDouble("high")
+                    ?: quote?.optJSONObject("2781")?.optDouble("high")
+                if (high != null && high.isFinite() && high > 0.0) ath = high
+            }
+            runCatching {
+                val body = cmc("https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?id=$numeric")
+                val data = JSONObject(body).optJSONObject("data")
+                val coin = data?.optJSONObject(numeric) ?: data?.let { box ->
+                    val keys = box.keys()
+                    if (keys.hasNext()) box.optJSONObject(keys.next()) else null
+                }
+                val value = coin?.optInt("cmc_rank") ?: 0
+                if (value > 0) rank = value
+            }
+        }
+        val network = if (hit.id.startsWith("dex")) runCatching { dexTokenPlatform(hit) }.getOrDefault("") else ""
+        return Triple(ath, rank, network)
+    }
+
+    private fun dexTokenPlatform(hit: SearchCoinDto): String {
+        val address = dexAddress(hit.id)
+        if (address.isBlank()) return ""
+        val body = cmc("https://pro-api.coinmarketcap.com/public-api/v1/dex/search?q=${java.net.URLEncoder.encode(address, "UTF-8")}")
+        val tokens = JSONObject(body).optJSONObject("data")?.optJSONArray("tks") ?: return ""
+        for (index in 0 until tokens.length()) {
+            val token = tokens.optJSONObject(index) ?: continue
+            if (!token.optString("addr").equals(address, true)) continue
+            return token.optString("plt").ifBlank { token.optString("platform") }
+        }
+        return ""
     }
 
     private suspend fun sameCardFacts(hit: SearchCoinDto): Pair<Double, String> {
