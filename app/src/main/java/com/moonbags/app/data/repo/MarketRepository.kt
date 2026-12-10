@@ -1116,7 +1116,8 @@ class MarketRepository(
         val numeric = hit.id.removePrefix("cmc-")
         when {
             hit.id.startsWith("cmc-") && numeric.all { it.isDigit() } -> take { cmcStats(numeric, current) }
-            !hit.id.startsWith("dex") && hit.id.isNotBlank() -> take { geckoStats(hit.id, current) }
+            hit.id.startsWith("dex") -> take { dexStats(hit, current) }
+            hit.id.isNotBlank() -> take { geckoStats(hit.id, current) }
         }
         val contract = current.contract.ifBlank { contractOf(hit) }
         val platform = geckoPlatform(hit)
@@ -1152,60 +1153,36 @@ class MarketRepository(
     }
 
     private fun pageFacts(hit: SearchCoinDto): Triple<Double, Int, String> {
-        val detail = runCatching { cmcDetail(hit) }.getOrNull()
+        if (hit.id.startsWith("dex")) {
+            val network = networkFromId(hit.id)
+            android.util.Log.i("MoonBagsInfo", "dex ${hit.symbol} no CMC id ath=— rank=— network=$network")
+            return Triple(0.0, 0, network)
+        }
         val numeric = when {
             hit.id.startsWith("cmc-") -> hit.id.removePrefix("cmc-").takeIf { it.all(Char::isDigit) }.orEmpty()
-            else -> runCatching { cmcNumericId(hit.id) }.getOrDefault("")
-        }.ifBlank { detail?.optInt("id")?.takeIf { it > 0 }?.toString().orEmpty() }
-            .ifBlank { dexTokenId(hit) }
-        android.util.Log.i("MoonBagsInfo", "coin ${hit.id} ${hit.symbol} cmcId=$numeric")
-        var ath = 0.0
-        var rank = 0
-        if (numeric.isNotBlank()) {
-            val performance = loggedCmc(
-                "ath",
-                "https://pro-api.coinmarketcap.com/v2/cryptocurrency/price-performance-stats/latest?id=$numeric",
-            )
-            ath = performanceHigh(performance, numeric)
-            val quotes = loggedCmc(
-                "rank",
-                "https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?id=$numeric",
-            )
-            rank = quotesRank(quotes, numeric)
+            else -> CmcIds[hit.id]?.toString().orEmpty()
         }
-        if (ath <= 0.0) ath = detailHigh(detail)
-        if (rank <= 0) rank = detail?.optJSONObject("statistics")?.optInt("rank") ?: 0
-        val network = when {
-            hit.id.startsWith("dex") -> dexTokenPlatform(hit).ifBlank { detailPlatform(detail) }.ifBlank { networkFromId(hit.id) }
-            else -> ""
+        if (numeric.isBlank()) {
+            android.util.Log.i("MoonBagsInfo", "no CMC id for ${hit.id} ${hit.symbol}")
+            return Triple(0.0, 0, "")
         }
-        android.util.Log.i("MoonBagsInfo", "parsed ${hit.symbol} ath=$ath rank=$rank network=$network")
-        return Triple(ath, rank, network)
+        val performanceUrl = "https://pro-api.coinmarketcap.com/v2/cryptocurrency/price-performance-stats/latest?id=$numeric"
+        val performance = loggedCmc(performanceUrl)
+        val ath = performanceHigh(performance, numeric)
+        val rankOnPerformance = rankOn(performance, numeric)
+        val quotesUrl = "https://pro-api.coinmarketcap.com/v2/cryptocurrency/quotes/latest?id=$numeric"
+        val rank = rankOnPerformance.takeIf { it > 0 } ?: rankOn(loggedCmc(quotesUrl), numeric)
+        android.util.Log.i("MoonBagsInfo", "ok $performanceUrl ath=$ath rank=$rank")
+        return Triple(ath, rank, "")
     }
 
-    private fun loggedCmc(label: String, url: String): String = try {
+    private fun loggedCmc(url: String): String = try {
         val body = cmc(url)
-        android.util.Log.i("MoonBagsInfo", "$label $url ${body.take(1800)}")
+        android.util.Log.i("MoonBagsInfo", "ok $url ${body.take(1800)}")
         body
     } catch (error: Exception) {
-        android.util.Log.i("MoonBagsInfo", "$label FAILED $url ${error.message}")
+        android.util.Log.i("MoonBagsInfo", "FAILED $url ${error.message}")
         ""
-    }
-
-    private fun cmcDetail(hit: SearchCoinDto): JSONObject? {
-        val slugs = listOf(
-            hit.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-'),
-            hit.symbol.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-'),
-        ).filter { it.isNotBlank() }.distinct()
-        for (slug in slugs) {
-            val body = loggedCmc("detail", "https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail?slug=$slug")
-            val data = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull() ?: continue
-            if (data.optInt("id") <= 0) continue
-            val symbol = data.optString("symbol")
-            if (hit.symbol.isNotBlank() && symbol.isNotBlank() && !symbol.equals(hit.symbol, true)) continue
-            return data
-        }
-        return null
     }
 
     private fun performanceHigh(body: String, numeric: String): Double {
@@ -1216,71 +1193,12 @@ class MarketRepository(
         return jsonHigh(quote.optJSONObject("USD")).takeIf { it > 0.0 } ?: jsonHigh(quote.optJSONObject("2781"))
     }
 
-    private fun quotesRank(body: String, numeric: String): Int {
+    private fun rankOn(body: String, numeric: String): Int {
         if (body.isBlank()) return 0
         val data = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull() ?: return 0
         val coin = data.optJSONObject(numeric) ?: firstObject(data) ?: return 0
         val rank = coin.optInt("cmc_rank")
         return if (rank > 0) rank else 0
-    }
-
-    private fun detailHigh(data: JSONObject?): Double {
-        val stats = data?.optJSONObject("statistics") ?: return 0.0
-        val raw = stats.opt("highAllTime")
-        val value = when (raw) {
-            is Number -> raw.toDouble()
-            is String -> raw.toDoubleOrNull() ?: 0.0
-            else -> 0.0
-        }
-        return if (value.isFinite() && value > 0.0) value else 0.0
-    }
-
-    private fun detailPlatform(data: JSONObject?): String {
-        val platforms = data?.optJSONArray("platforms") ?: return ""
-        val first = platforms.optJSONObject(0) ?: return ""
-        return first.optString("contractPlatform").ifBlank { first.optString("platform") }
-    }
-
-    private fun dexTokenId(hit: SearchCoinDto): String {
-        val token = dexToken(hit) ?: return ""
-        listOf("cid", "cryptoId", "cmcId", "id").forEach { key ->
-            val raw = token.opt(key)
-            val text = when (raw) {
-                is Number -> raw.toLong().toString()
-                is String -> raw
-                else -> ""
-            }
-            if (text.isNotBlank() && text.all { it.isDigit() } && text != "0") return text
-        }
-        return ""
-    }
-
-    private fun dexTokenPlatform(hit: SearchCoinDto): String {
-        val token = dexToken(hit) ?: return ""
-        val direct = token.optString("plt").ifBlank { token.optString("platform") }
-            .ifBlank { token.optString("pn") }
-            .ifBlank { token.optString("network") }
-            .ifBlank { token.optString("chain") }
-        if (direct.isNotBlank() && !direct.all { it.isDigit() }) return direct
-        val nested = token.optJSONObject("platform")
-        return nested?.optString("name").orEmpty().ifBlank { nested?.optString("slug").orEmpty() }
-    }
-
-    private fun dexToken(hit: SearchCoinDto): JSONObject? {
-        if (!hit.id.startsWith("dex")) return null
-        val address = dexAddress(hit.id)
-        if (address.isBlank()) return null
-        val body = loggedCmc(
-            "dex-token",
-            "https://pro-api.coinmarketcap.com/public-api/v1/dex/search?q=${java.net.URLEncoder.encode(address, "UTF-8")}",
-        )
-        if (body.isBlank()) return null
-        val tokens = runCatching { JSONObject(body).optJSONObject("data")?.optJSONArray("tks") }.getOrNull() ?: return null
-        for (index in 0 until tokens.length()) {
-            val token = tokens.optJSONObject(index) ?: continue
-            if (token.optString("addr").equals(address, true)) return token
-        }
-        return null
     }
 
     private fun networkFromId(id: String): String = when {
