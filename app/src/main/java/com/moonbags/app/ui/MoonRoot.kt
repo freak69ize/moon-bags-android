@@ -864,23 +864,28 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
             .getOrNull()
             ?.also { if (it.error.isNotBlank()) failed = it.error }
     }
+    var activeRange by remember(hit.id) { mutableStateOf("") }
     LaunchedEffect(hit.id, range) {
         val requested = range
-        chartReady = false
-        scrub = -1f
-        rangePrices = emptyList()
-        rangeCaps = emptyList()
         val next = runCatching { vm.detailSeries(hit, requested) }.getOrNull()
         if (requested != range) return@LaunchedEffect
-        if (next != null && (next.first.size >= 2 || next.second.size >= 2)) {
+        if (next != null && next.first.size >= 2) {
             rangePrices = next.first
-            rangeCaps = if (next.second.size >= 2) next.second else next.first
+            rangeCaps = next.second
+            activeRange = requested
         }
         chartReady = true
     }
     val price = stats?.price?.takeIf { it > 0 } ?: hit.price
     val cap = stats?.marketCap?.takeIf { it > 0 } ?: hit.marketCap
-    val chartSeries = if (rangeCaps.size >= 2) rangeCaps else emptyList()
+    val sparkPrices = hit.spark.split(",").mapNotNull { it.toDoubleOrNull() }
+    val usingRange = activeRange == range && rangePrices.size >= 2
+    val chartSeries = marketCapLine(
+        if (usingRange) rangePrices else sparkPrices,
+        if (usingRange) rangeCaps else emptyList(),
+        price,
+        cap,
+    )
     val chartNote = when {
         chartSeries.size >= 2 -> null
         !chartReady -> "Loading chart"
@@ -914,7 +919,7 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
             }
         }
         Box(Modifier.fillMaxWidth().fullBleed(16.dp).height(280.dp)) {
-            DetailChart(chartSeries, if (capAxis) emptyList() else stats?.candles.orEmpty(), hit.change24h >= 0, candles, scrub, currency) { scrub = it }
+            DetailChart(chartSeries, emptyList(), hit.change24h >= 0, false, scrub, currency) { scrub = it }
             if (chartSeries.size < 2) {
                 Text(
                     chartNote ?: "Loading chart",
@@ -1060,7 +1065,11 @@ private fun DetailChart(
                     drag(down.id) { change ->
                         if (!held && System.currentTimeMillis() - pressedAt >= viewConfiguration.longPressTimeoutMillis) {
                             held = true
-                            chartView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            chartView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                                chartView.context.getSystemService(android.os.Vibrator::class.java)
+                                    ?.vibrate(android.os.VibrationEffect.createOneShot(55, 255))
+                            }
                         }
                         onScrub((change.position.x / size.width).coerceIn(0f, 1f))
                         change.consume()
@@ -1117,6 +1126,13 @@ private fun DetailChart(
             }
         }
     }
+}
+
+private fun marketCapLine(prices: List<Double>, caps: List<Double>, price: Double, marketCap: Double): List<Double> {
+    if (caps.size >= 2 && price > 0.0 && caps.average() > price * 5.0) return caps
+    if (prices.size >= 2 && price > 0.0 && marketCap > 0.0) return prices.map { marketCap * (it / price) }
+    if (caps.size >= 2) return caps
+    return emptyList()
 }
 
 private fun parseHex(hex: String): Color = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color(0xFF8E8E93))

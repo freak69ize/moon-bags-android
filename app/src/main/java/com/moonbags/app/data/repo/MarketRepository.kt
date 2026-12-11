@@ -1328,7 +1328,7 @@ class MarketRepository(
         val network = dexNetwork(hit.id)
         if (address.isBlank() || network.isBlank()) return emptyList<Double>() to emptyList()
         val pools = runCatching {
-            getJson("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address/pools?page=1")
+            geckoGet("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address/pools?page=1")
         }.getOrDefault("")
         val pool = runCatching { JSONObject(pools).optJSONArray("data")?.optJSONObject(0) }.getOrNull()
             ?: return emptyList<Double>() to emptyList()
@@ -1350,7 +1350,7 @@ class MarketRepository(
 
     private fun terminalBars(network: String, poolId: String, frame: String, aggregate: Int, limit: Int, hit: SearchCoinDto): Pair<List<Double>, List<Double>> {
         val bars = runCatching {
-            getJson("https://api.geckoterminal.com/api/v2/networks/$network/pools/$poolId/ohlcv/$frame?aggregate=$aggregate&limit=$limit&currency=usd")
+            geckoGet("https://api.geckoterminal.com/api/v2/networks/$network/pools/$poolId/ohlcv/$frame?aggregate=$aggregate&limit=$limit&currency=usd")
         }.getOrDefault("")
         if (bars.isBlank()) return emptyList<Double>() to emptyList()
         val list = runCatching {
@@ -1361,7 +1361,7 @@ class MarketRepository(
             .reversed()
         if (closes.size < 2) return emptyList<Double>() to emptyList()
         val token = runCatching {
-            JSONObject(getJson("https://api.geckoterminal.com/api/v2/networks/$network/tokens/${dexAddress(hit.id)}")).optJSONObject("data")?.optJSONObject("attributes")
+            JSONObject(geckoGet("https://api.geckoterminal.com/api/v2/networks/$network/tokens/${dexAddress(hit.id)}")).optJSONObject("data")?.optJSONObject("attributes")
         }.getOrNull()
         val price = token?.optString("price_usd")?.toDoubleOrNull() ?: hit.price
         val cap = token?.optString("market_cap_usd")?.toDoubleOrNull()
