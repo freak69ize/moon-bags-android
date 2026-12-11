@@ -587,12 +587,14 @@ class TotalMarketCapWidget : GlanceAppWidget() {
             graph.market.freshCmc(settings.currency, listOf("BTC" to "bitcoin", "XRP" to "ripple"))
         }.getOrDefault(emptyMap())
         val stored = graph.db.market().quotes()
-        val btc = spots["BTC"]?.first?.takeIf { it > 0.0 }
-            ?: stored.find { it.symbol.equals("BTC", true) }?.price
-            ?: 0.0
-        val xrp = spots["XRP"]?.first?.takeIf { it > 0.0 }
-            ?: stored.find { it.symbol.equals("XRP", true) }?.price
-            ?: 0.0
+        val btcSpot = spots["BTC"]
+        val xrpSpot = spots["XRP"]
+        val btcStored = stored.find { it.symbol.equals("BTC", true) }
+        val xrpStored = stored.find { it.symbol.equals("XRP", true) }
+        val btc = btcSpot?.first?.takeIf { it > 0.0 } ?: btcStored?.price ?: 0.0
+        val xrp = xrpSpot?.first?.takeIf { it > 0.0 } ?: xrpStored?.price ?: 0.0
+        val btcChange = btcSpot?.second ?: btcStored?.change24h
+        val xrpChange = xrpSpot?.second ?: xrpStored?.change24h
         val percentNumber = snap.secondary.removePrefix("+").removePrefix("-").removeSuffix("%").trim().toDoubleOrNull()
         val percent = if (percentNumber != null) {
             String.format(java.util.Locale.US, "%.1f%%", kotlin.math.abs(percentNumber))
@@ -606,6 +608,10 @@ class TotalMarketCapWidget : GlanceAppWidget() {
                 up = snap.up,
                 bitcoin = if (btc > 0.0) cmcSpot(btc, settings.currency) else "—",
                 xrp = if (xrp > 0.0) cmcSpot(xrp, settings.currency) else "—",
+                bitcoinUp = (btcChange ?: 0.0) >= 0.0,
+                xrpUp = (xrpChange ?: 0.0) >= 0.0,
+                showBitcoinArrow = btc > 0.0 && btcChange != null,
+                showXrpArrow = xrp > 0.0 && xrpChange != null,
                 fillAlpha = snap.alpha,
             )
         }
@@ -613,7 +619,18 @@ class TotalMarketCapWidget : GlanceAppWidget() {
 }
 
 @Composable
-private fun MarketCapCard(cap: String, percent: String, up: Boolean, bitcoin: String, xrp: String, fillAlpha: Float) {
+private fun MarketCapCard(
+    cap: String,
+    percent: String,
+    up: Boolean,
+    bitcoin: String,
+    xrp: String,
+    bitcoinUp: Boolean,
+    xrpUp: Boolean,
+    showBitcoinArrow: Boolean,
+    showXrpArrow: Boolean,
+    fillAlpha: Float,
+) {
     val settings = actionStartActivity(
         Intent(LocalContext.current, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -668,13 +685,33 @@ private fun MarketCapCard(cap: String, percent: String, up: Boolean, bitcoin: St
                 Column(modifier = GlanceModifier.defaultWeight()) {
                     Text("BITCOIN", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
                     Spacer(modifier = GlanceModifier.height(2.dp))
-                    Text(bitcoin, style = TextStyle(color = ColorProvider(White), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(bitcoin, style = TextStyle(color = ColorProvider(White), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                        if (showBitcoinArrow) {
+                            Spacer(modifier = GlanceModifier.width(4.dp))
+                            Text(
+                                if (bitcoinUp) "▲" else "▼",
+                                style = TextStyle(color = ColorProvider(Color(if (bitcoinUp) 0xFF3DDC84 else 0xFFFF3B30)), fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
                 Spacer(modifier = GlanceModifier.width(16.dp))
                 Column(modifier = GlanceModifier.defaultWeight()) {
                     Text("XRP", style = TextStyle(color = ColorProvider(muted), fontSize = 12.sp), maxLines = 1)
                     Spacer(modifier = GlanceModifier.height(2.dp))
-                    Text(xrp, style = TextStyle(color = ColorProvider(White), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(xrp, style = TextStyle(color = ColorProvider(White), fontSize = 11.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                        if (showXrpArrow) {
+                            Spacer(modifier = GlanceModifier.width(4.dp))
+                            Text(
+                                if (xrpUp) "▲" else "▼",
+                                style = TextStyle(color = ColorProvider(Color(if (xrpUp) 0xFF3DDC84 else 0xFFFF3B30)), fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
