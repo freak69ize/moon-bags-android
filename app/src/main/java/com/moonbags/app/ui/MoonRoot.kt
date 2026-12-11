@@ -57,6 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -821,7 +822,8 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
     var candles by remember(hit.id) { mutableStateOf(false) }
     var capAxis by remember(hit.id) { mutableStateOf(false) }
     var scrub by remember(hit.id) { mutableFloatStateOf(-1f) }
-    var range by remember(hit.id) { mutableStateOf("24H") }
+    var range by remember(hit.id) { mutableStateOf("24h") }
+    var chartReady by remember(hit.id) { mutableStateOf(false) }
     var rangeCaps by remember(hit.id) { mutableStateOf<List<Double>>(emptyList()) }
     var rangePrices by remember(hit.id) { mutableStateOf<List<Double>>(emptyList()) }
     var detailRefreshing by remember(hit.id) { mutableStateOf(false) }
@@ -863,30 +865,25 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
             ?.also { if (it.error.isNotBlank()) failed = it.error }
     }
     LaunchedEffect(hit.id, range) {
-        val next = runCatching { vm.detailSeries(hit, range) }.getOrNull()
-        if (next != null && (next.second.size >= 2 || next.first.size >= 2)) {
+        val requested = range
+        chartReady = false
+        scrub = -1f
+        rangePrices = emptyList()
+        rangeCaps = emptyList()
+        val next = runCatching { vm.detailSeries(hit, requested) }.getOrNull()
+        if (requested != range) return@LaunchedEffect
+        if (next != null && (next.first.size >= 2 || next.second.size >= 2)) {
             rangePrices = next.first
             rangeCaps = if (next.second.size >= 2) next.second else next.first
         }
+        chartReady = true
     }
     val price = stats?.price?.takeIf { it > 0 } ?: hit.price
     val cap = stats?.marketCap?.takeIf { it > 0 } ?: hit.marketCap
-    val priceSeries = when {
-        hit.spark.split(",").mapNotNull { it.toDoubleOrNull() }.size >= 2 -> hit.spark.split(",").mapNotNull { it.toDoubleOrNull() }
-        (stats?.prices?.size ?: 0) >= 2 -> stats?.prices.orEmpty()
-        else -> emptyList()
-    }
-    val chartSeries = when {
-        rangeCaps.size >= 2 -> rangeCaps
-        capAxis && (stats?.caps?.size ?: 0) >= 2 -> stats?.caps.orEmpty()
-        (stats?.caps?.size ?: 0) >= 2 -> stats?.caps.orEmpty()
-        priceSeries.size >= 2 -> priceSeries
-        else -> emptyList()
-    }
-    val loading = stats == null && failed == null
+    val chartSeries = if (rangeCaps.size >= 2) rangeCaps else emptyList()
     val chartNote = when {
-        priceSeries.size >= 2 -> null
-        loading -> "Loading chart"
+        chartSeries.size >= 2 -> null
+        !chartReady -> "Loading chart"
         else -> failed ?: "No price history returned"
     }
     val scrubIndex = if (scrub < 0f || chartSeries.isEmpty()) -1 else (scrub * (chartSeries.size - 1)).toInt().coerceIn(0, chartSeries.lastIndex)
@@ -902,12 +899,17 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
         }
         Text(CompactMoney.price(if (scrubIndex >= 0 && !capAxis && scrubIndex <= rangePrices.lastIndex) rangePrices[scrubIndex] else price, currency), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
         Text((if (hit.change24h >= 0) "+" else "") + String.format("%.2f%%", hit.change24h), color = if (hit.change24h >= 0) Color(0xFF3DDC84) else Color(0xFFFF6B81))
+        val context = LocalContext.current
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("15 min", "1H", "24H", "1W", "All Time").forEach { label ->
+            listOf("24h", "1week", "1month", "All").forEach { label ->
                 FilterChip(
                     selected = range == label,
                     onClick = { range = label },
                     label = { Text(label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = sub,
+                        selectedLabelColor = Color.White,
+                    ),
                 )
             }
         }
@@ -927,11 +929,19 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
         StatRow("24h volume", if ((stats?.volume ?: 0.0) > 0.0) CompactMoney.cap(stats?.volume ?: 0.0, currency) else "—")
         StatRow("Circulating supply", countOrDash(stats?.circulating ?: 0.0))
         StatRow("All-time high", moneyOrDash(stats?.ath ?: 0.0, currency))
-        StatRow("Popularity rank", if ((stats?.rank ?: 0) > 0) "#${stats?.rank}" else "—")
         StatRow("Mintable", mintableOrDash(stats?.mintable ?: ""))
         StatRow("Holders", countLabel(stats?.holders ?: ""))
         StatRow("Network", networkName(stats?.network?.ifBlank { hit.chain } ?: hit.chain))
-        StatRow("Contract", textOrDash(stats?.contract ?: ""))
+        StatRow(
+            "Contract",
+            textOrDash(stats?.contract ?: ""),
+            onClick = {
+                val address = stats?.contract?.trim().orEmpty()
+                if (address.isBlank() || address == "—") return@StatRow
+                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Contract", address))
+            },
+        )
     }
         if (detailRefreshing || detailPull > 4f) {
             CircularProgressIndicator(
@@ -944,10 +954,13 @@ private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewMod
 }
 
 @Composable
-private fun StatRow(label: String, value: String) {
+private fun StatRow(label: String, value: String, onClick: (() -> Unit)? = null) {
     val shown = value.trim().ifBlank { "—" }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = Color(0xFFA1A1AA), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1033,6 +1046,7 @@ private fun DetailChart(
     val maxValue = (if (candles && bars.size >= 2) bars.maxOf { it.high } else values.maxOrNull() ?: 0.0).let { if (it == minValue) it + 1 else it }
     val midValue = (minValue + maxValue) / 2.0
     Row(Modifier.fillMaxWidth().height(280.dp)) {
+    val chartView = androidx.compose.ui.platform.LocalView.current
     Canvas(
         Modifier
             .weight(1f)
@@ -1040,8 +1054,14 @@ private fun DetailChart(
             .pointerInput(values) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    val pressedAt = System.currentTimeMillis()
+                    var held = false
                     onScrub((down.position.x / size.width).coerceIn(0f, 1f))
                     drag(down.id) { change ->
+                        if (!held && System.currentTimeMillis() - pressedAt >= viewConfiguration.longPressTimeoutMillis) {
+                            held = true
+                            chartView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        }
                         onScrub((change.position.x / size.width).coerceIn(0f, 1f))
                         change.consume()
                     }

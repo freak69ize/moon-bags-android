@@ -1263,9 +1263,10 @@ class MarketRepository(
     }
 
     private fun cmcRangeSeries(id: String, range: String): Pair<List<Double>, List<Double>> {
-        val apiRange = when (range) {
-            "1W", "1w" -> "7D"
-            "All", "All Time" -> "ALL"
+        val apiRange = when (range.lowercase()) {
+            "1week", "1w" -> "7D"
+            "1month" -> "1M"
+            "all", "all time" -> "ALL"
             else -> "1D"
         }
         val body = cmc("https://api.coinmarketcap.com/data-api/v3/cryptocurrency/detail/chart?id=$id&range=$apiRange")
@@ -1283,9 +1284,9 @@ class MarketRepository(
         if (rows.size < 2) return emptyList<Double>() to emptyList()
         rows.sortBy { it.first }
         val last = rows.last().first
-        val window = when (range) {
+        val window = when (range.lowercase()) {
             "15 min", "15m" -> 15 * 60L
-            "1H", "1h" -> 60 * 60L
+            "1h" -> 60 * 60L
             else -> Long.MAX_VALUE
         }
         val kept = if (window == Long.MAX_VALUE) rows else rows.filter { last - it.first <= window }.ifEmpty { rows.takeLast(4) }
@@ -1294,9 +1295,10 @@ class MarketRepository(
     }
 
     private fun geckoIdRange(id: String, range: String): Pair<List<Double>, List<Double>> {
-        val days = when (range) {
-            "1W", "1w" -> "7"
-            "All", "All Time" -> "max"
+        val days = when (range.lowercase()) {
+            "1week", "1w" -> "7"
+            "1month" -> "30"
+            "all", "all time" -> "max"
             else -> "1"
         }
         val root = JSONObject(getJson("https://api.coingecko.com/api/v3/coins/$id/market_chart?vs_currency=usd&days=$days"))
@@ -1325,26 +1327,41 @@ class MarketRepository(
         val address = dexAddress(hit.id)
         val network = dexNetwork(hit.id)
         if (address.isBlank() || network.isBlank()) return emptyList<Double>() to emptyList()
-        val spec = when (range) {
-            "15 min", "15m" -> Triple("minute", 1, 15)
-            "1H", "1h" -> Triple("minute", 1, 60)
-            "24H" -> Triple("hour", 1, 24)
-            "1W", "1w" -> Triple("hour", 1, 168)
-            else -> Triple("day", 1, 1000)
-        }
-        val pools = getJson("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address/pools?page=1")
-        val pool = JSONObject(pools).optJSONArray("data")?.optJSONObject(0) ?: return emptyList<Double>() to emptyList()
+        val pools = runCatching {
+            getJson("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address/pools?page=1")
+        }.getOrDefault("")
+        val pool = runCatching { JSONObject(pools).optJSONArray("data")?.optJSONObject(0) }.getOrNull()
+            ?: return emptyList<Double>() to emptyList()
         val poolId = pool.optJSONObject("attributes")?.optString("address").orEmpty()
             .ifBlank { pool.optString("id").substringAfter("_") }
         if (poolId.isBlank()) return emptyList<Double>() to emptyList()
-        val bars = getJson("https://api.geckoterminal.com/api/v2/networks/$network/pools/$poolId/ohlcv/${spec.first}?aggregate=${spec.second}&limit=${spec.third}&currency=usd")
-        val list = JSONObject(bars).optJSONObject("data")?.optJSONObject("attributes")?.optJSONArray("ohlcv_list") ?: return emptyList<Double>() to emptyList()
+        val specs = when (range.lowercase()) {
+            "1week", "1w" -> listOf(Triple("hour", 1, 168), Triple("day", 1, 7))
+            "1month" -> listOf(Triple("day", 1, 30))
+            "all", "all time" -> listOf(Triple("day", 1, 1000), Triple("day", 1, 365))
+            else -> listOf(Triple("hour", 1, 24))
+        }
+        for (spec in specs) {
+            val series = terminalBars(network, poolId, spec.first, spec.second, spec.third, hit)
+            if (series.first.size >= 2) return series
+        }
+        return emptyList<Double>() to emptyList()
+    }
+
+    private fun terminalBars(network: String, poolId: String, frame: String, aggregate: Int, limit: Int, hit: SearchCoinDto): Pair<List<Double>, List<Double>> {
+        val bars = runCatching {
+            getJson("https://api.geckoterminal.com/api/v2/networks/$network/pools/$poolId/ohlcv/$frame?aggregate=$aggregate&limit=$limit&currency=usd")
+        }.getOrDefault("")
+        if (bars.isBlank()) return emptyList<Double>() to emptyList()
+        val list = runCatching {
+            JSONObject(bars).optJSONObject("data")?.optJSONObject("attributes")?.optJSONArray("ohlcv_list")
+        }.getOrNull() ?: return emptyList<Double>() to emptyList()
         val closes = List(list.length()) { index -> list.optJSONArray(index)?.optDouble(4) ?: Double.NaN }
             .filter { it > 0.0 && !it.isNaN() }
             .reversed()
         if (closes.size < 2) return emptyList<Double>() to emptyList()
         val token = runCatching {
-            JSONObject(getJson("https://api.geckoterminal.com/api/v2/networks/$network/tokens/$address")).optJSONObject("data")?.optJSONObject("attributes")
+            JSONObject(getJson("https://api.geckoterminal.com/api/v2/networks/$network/tokens/${dexAddress(hit.id)}")).optJSONObject("data")?.optJSONObject("attributes")
         }.getOrNull()
         val price = token?.optString("price_usd")?.toDoubleOrNull() ?: hit.price
         val cap = token?.optString("market_cap_usd")?.toDoubleOrNull()
