@@ -233,10 +233,18 @@ fun MoonRoot(vm: MoonViewModel, openWidgets: Boolean = false) {
 
 @Composable
 private fun LaunchSplash(path: String?, onSkip: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Ink).clickable(onClick = onSkip)) {
+    Box(Modifier.fillMaxSize().background(Ink).clickable(onClick = onSkip), contentAlignment = Alignment.Center) {
         if (!path.isNullOrBlank()) {
             AsyncImage(model = File(path), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+        } else {
+            Image(
+                painter = painterResource(R.drawable.splash_default),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.Center,
+            )
         }
     }
 }
