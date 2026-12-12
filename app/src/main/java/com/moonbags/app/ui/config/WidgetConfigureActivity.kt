@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -145,7 +146,15 @@ private fun ConfigureForm(appWidgetId: Int, kind: String, onDone: (Boolean) -> U
         if (kind == WidgetKinds.TILE) {
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("Show spot price", color = Color.White)
-                Switch(checked = showPrice, onCheckedChange = { showPrice = it })
+                Switch(
+                    checked = showPrice,
+                    onCheckedChange = { showPrice = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color(0xFFD0BCFF),
+                        checkedTrackColor = Color(0xFF4F378B),
+                        checkedBorderColor = Color.Transparent,
+                    ),
+                )
             }
         }
         Text("Scrim ${(scrim * 100).toInt()}%", color = Color.White)

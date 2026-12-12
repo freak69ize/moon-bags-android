@@ -71,11 +71,12 @@ private val ExpressiveType = Typography(
 )
 
 private val ExpressiveDark = darkColorScheme(
-    primary = Color(0xFFD0BCFF),
-    onPrimary = Color(0xFF381E72),
+    primary = Color.White,
+    onPrimary = Color(0xFF131318),
     primaryContainer = Color(0xFF4F378B),
     onPrimaryContainer = Color(0xFFEADDFF),
     secondary = Color(0xFFCCC2DC),
+    onSecondaryContainer = Color.White,
     background = Color(0xFF131318),
     onBackground = Color(0xFFE6E0E9),
     surface = Color(0xFF131318),

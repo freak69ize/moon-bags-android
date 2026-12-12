@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +20,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -809,8 +812,10 @@ private val BasicColors = listOf(
     "#FF1F7A",
     "#00C853",
     "#FF6A00",
+    "#FF9500",
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ToneControl(label: String, hex: String, onChange: (String) -> Unit) {
     val color = parseHex(hex)
@@ -821,7 +826,11 @@ private fun ToneControl(label: String, hex: String, onChange: (String) -> Unit) 
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, color = Color.White)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Box(Modifier.size(56.dp).clip(CircleShape).background(color).border(1.dp, Color(0xFFF0F0F0), CircleShape))
             BasicColors.forEach { swatch ->
                 Box(
@@ -836,8 +845,8 @@ private fun ToneControl(label: String, hex: String, onChange: (String) -> Unit) 
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Lighter or darker", color = Color.White, modifier = Modifier.weight(1f))
-            TextButton(onClick = { onChange(lighter(-0.08f)) }) { Text("−", color = Color.White, fontSize = 22.sp) }
-            TextButton(onClick = { onChange(lighter(0.08f)) }) { Text("+", color = Color.White, fontSize = 22.sp) }
+            TextButton(onClick = { onChange(lighter(-0.03f)) }) { Text("−", color = Color.White, fontSize = 22.sp) }
+            TextButton(onClick = { onChange(lighter(0.03f)) }) { Text("+", color = Color.White, fontSize = 22.sp) }
         }
     }
 }
@@ -1336,12 +1345,12 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
                     "keys" to "CMC API Key",
                 ),
                 line,
-                settings.cardAlpha,
+                settings.settingsAlpha,
                 onMenu,
             )
         }
         if (menu == "general") {
-            SettingPanel(settings.cardAlpha) {
+            SettingPanel(settings.settingsAlpha) {
                 Text("Fiat", color = Color.White)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("usd", "eur", "gbp", "jpy").forEach { code ->
@@ -1367,21 +1376,24 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
                     "theme-corners" to "Corners",
                 ),
                 line,
-                settings.cardAlpha,
+                settings.settingsAlpha,
                 onMenu,
             )
         }
         if (menu == "theme-cards") {
-            SettingPanel(settings.cardAlpha) {
+            SettingPanel(settings.settingsAlpha) {
                 ToneControl("Card background", settings.cardColor) { value -> vm.patch { it.copy(cardColor = value) } }
-                ThinSlider("Transparency", (1f - settings.cardAlpha) * 100f, 0f..92f, slider, sub) { value ->
+                ThinSlider("Coin cards", (1f - settings.cardAlpha) * 100f, 0f..92f, slider, sub) { value ->
                     vm.patch { it.copy(cardAlpha = (1f - value / 100f).coerceIn(0.08f, 1f)) }
+                }
+                ThinSlider("Settings cards", (1f - settings.settingsAlpha) * 100f, 0f..92f, slider, sub) { value ->
+                    vm.patch { it.copy(settingsAlpha = (1f - value / 100f).coerceIn(0.05f, 1f)) }
                 }
                 ToneControl("Divider", settings.menuLine) { value -> vm.patch { it.copy(menuLine = value) } }
             }
         }
         if (menu == "theme-search") {
-            SettingPanel(settings.cardAlpha) {
+            SettingPanel(settings.settingsAlpha) {
                 ToneControl("Search pill", settings.searchPillColor) { value -> vm.patch { it.copy(searchPillColor = value) } }
                 ToneControl("Search bar", settings.searchBarColor) { value -> vm.patch { it.copy(searchBarColor = value) } }
                 ThinSlider("Pill border", settings.pillBorderAlpha * 100f, 0f..80f, slider, sub) { value ->
@@ -1390,27 +1402,29 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
             }
         }
         if (menu == "theme-background") {
-            SettingPanel(settings.cardAlpha) {
-                MediaPick("Settings background") { uri -> vm.importMedia(uri, "settings") { current, path -> current.copy(settingsPath = path) } }
+            SettingPanel(settings.settingsAlpha) {
+                MediaPick("Settings background", border = sub) { uri -> vm.importMedia(uri, "settings") { current, path -> current.copy(settingsPath = path) } }
                 if (!settings.settingsPath.isNullOrBlank()) {
-                    TextButton(onClick = { vm.patch { it.copy(settingsPath = null) } }) { Text("Remove background", color = Color.White) }
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = { vm.patch { it.copy(settingsPath = null) } }) { Text("Remove background", color = Color.White) }
+                    }
                 }
             }
         }
         if (menu == "theme-text") {
-            SettingPanel(settings.cardAlpha) {
+            SettingPanel(settings.settingsAlpha) {
                 ToneControl("Slider color", settings.sliderColor) { value -> vm.patch { it.copy(sliderColor = value) } }
                 ToneControl("Subtext color", settings.subtextColor) { value -> vm.patch { it.copy(subtextColor = value) } }
                 ThinSlider("Type", settings.fontScale, 0.9f..1.2f, slider, sub) { value -> vm.patch { it.copy(fontScale = value) } }
             }
         }
         if (menu == "theme-corners") {
-            SettingPanel(settings.cardAlpha) {
+            SettingPanel(settings.settingsAlpha) {
                 ThinSlider("Corners", settings.radiusDp.toFloat(), 0f..36f, slider, sub) { value -> vm.patch { it.copy(radiusDp = value.toInt().coerceIn(0, 36)) } }
             }
         }
         if (menu == "splash") {
-            SettingPanel(settings.cardAlpha) {
+            SettingPanel(settings.settingsAlpha) {
                 ThinSlider("Splash seconds", settings.splashSeconds.toFloat(), 1f..5f, slider, sub) { value -> vm.patch { it.copy(splashSeconds = value.toInt().coerceIn(1, 5)) } }
                 MediaPick("Splash image or GIF") { uri -> vm.importMedia(uri, "splash") { current, path -> current.copy(splashPath = path) } }
                 TextButton(onClick = { vm.patch { it.copy(splashPath = null) } }) { Text("Reset splash", color = sub) }
@@ -1419,7 +1433,7 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
         if (menu == "tap") {
             var picking by remember { mutableStateOf(false) }
             BackHandler(enabled = picking) { picking = false }
-            SettingPanel(settings.cardAlpha) {
+            SettingPanel(settings.settingsAlpha) {
                 Button(
                     onClick = { picking = true },
                     modifier = Modifier.fillMaxWidth(),
@@ -1438,7 +1452,7 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
         if (menu == "keys") {
             var draft by remember { mutableStateOf("") }
             var saved by remember { mutableStateOf(vm.currentCmcKey()) }
-            SettingPanel(settings.cardAlpha) {
+            SettingPanel(settings.settingsAlpha) {
                 OutlinedTextField(
                     draft,
                     { draft = it },
@@ -1524,13 +1538,25 @@ private fun SettingPanel(alpha: Float, content: @Composable androidx.compose.fou
 }
 
 @Composable
-private fun MediaPick(label: String, onUri: (android.net.Uri) -> Unit) {
+private fun MediaPick(label: String, border: Color? = null, onUri: (android.net.Uri) -> Unit) {
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
         val uri = result.data?.data ?: return@rememberLauncherForActivityResult
         onUri(uri)
     }
-    OutlinedButton(onClick = { picker.launch(samsungGalleryIntent(context)) }, modifier = Modifier.fillMaxWidth()) {
-        Text(label)
+    val stroke = border?.let { BorderStroke(1.dp, it) }
+    if (stroke == null) {
+        OutlinedButton(
+            onClick = { picker.launch(samsungGalleryIntent(context)) },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+        ) { Text(label, color = Color.White) }
+    } else {
+        OutlinedButton(
+            onClick = { picker.launch(samsungGalleryIntent(context)) },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+            border = stroke,
+        ) { Text(label, color = Color.White) }
     }
 }
