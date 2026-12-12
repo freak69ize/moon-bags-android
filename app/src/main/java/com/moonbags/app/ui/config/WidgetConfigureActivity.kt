@@ -85,9 +85,11 @@ private fun ConfigureForm(appWidgetId: Int, kind: String, onDone: (Boolean) -> U
     val watchIds = settings.watchIds.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
     val quotes = allQuotes.filter { it.coinId in watchIds && it.currency.equals(settings.currency, true) }
 
+    val needsCoin = kind == WidgetKinds.SPARK || kind == WidgetKinds.SPARK_BAR
     var selectedId by remember { mutableStateOf("") }
 
     LaunchedEffect(quotes) {
+        if (needsCoin) return@LaunchedEffect
         if (selectedId.isBlank() && quotes.isNotEmpty()) {
             selectedId = quotes.first().coinId
         }
@@ -173,7 +175,8 @@ private fun ConfigureForm(appWidgetId: Int, kind: String, onDone: (Boolean) -> U
         }
         Button(
             onClick = {
-                val chosen = selectedId.ifBlank { quotes.firstOrNull()?.coinId ?: "bitcoin" }
+                if (needsCoin && selectedId.isBlank()) return@Button
+                val chosen = if (needsCoin) selectedId else selectedId.ifBlank { quotes.firstOrNull()?.coinId ?: "bitcoin" }
                 scope.launch {
                     context.getSharedPreferences("widget_coins", android.content.Context.MODE_PRIVATE)
                         .edit()
@@ -197,6 +200,7 @@ private fun ConfigureForm(appWidgetId: Int, kind: String, onDone: (Boolean) -> U
                     onDone(true)
                 }
             },
+            enabled = !needsCoin || selectedId.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White),
         ) { Text("Add to home screen", color = Color.White) }

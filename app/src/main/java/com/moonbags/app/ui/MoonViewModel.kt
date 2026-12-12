@@ -166,6 +166,17 @@ class MoonViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setWidgetCoin(config: WidgetConfigEntity, coinId: String) {
+        viewModelScope.launch {
+            getApplication<MoonBagsApp>()
+                .getSharedPreferences("widget_coins", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("coin_${config.appWidgetId}", coinId)
+                .apply()
+            updateWidgetConfig(config.copy(coinId = coinId))
+        }
+    }
+
     fun updateWidgetConfig(config: WidgetConfigEntity) {
         viewModelScope.launch {
             val all = graph.db.widgets().observe().first()

@@ -14,6 +14,6 @@
     android:previewLayout="@layout/widget_loading"
     android:initialKeyguardLayout="@layout/widget_loading"
     android:configure="com.moonbags.app.ui.config.WidgetConfigureActivity"
-    android:widgetFeatures="reconfigurable|configuration_optional"
+    android:widgetFeatures="reconfigurable"
     android:widgetCategory="home_screen|keyguard"
     android:description="@string/widget_spark_bar_desc" />

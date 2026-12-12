@@ -135,10 +135,11 @@ object WidgetSnapshots {
         val existing = graph.db.widgets().get(id)
         val savedCoin = context.getSharedPreferences("widget_coins", android.content.Context.MODE_PRIVATE)
             .getString("coin_$id", null)
+        val defaultCoin = if (kind == WidgetKinds.SPARK || kind == WidgetKinds.SPARK_BAR) "" else "bitcoin"
         val config = (existing ?: WidgetConfigEntity(
             appWidgetId = id,
             kind = kind,
-            coinId = savedCoin ?: "bitcoin",
+            coinId = savedCoin ?: defaultCoin,
             showPrice = kind != WidgetKinds.TILE && kind != WidgetKinds.MCAP,
             backgroundPath = null,
             scrim = settings.scrim,
@@ -283,7 +284,7 @@ private fun parseSpark(raw: String?): List<Double> {
     return cleaned.filterIndexed { index, _ -> index % step == 0 }
 }
 
-private fun cmcSpot(value: Double, currency: String): String {
+internal fun cmcSpot(value: Double, currency: String): String {
     if (value.isNaN() || value.isInfinite() || value == 0.0) return "—"
     val symbol = CompactMoney.symbol(currency)
     val abs = kotlin.math.abs(value)
@@ -790,7 +791,12 @@ private suspend fun loadCoinCard(context: Context, glanceId: GlanceId, snap: Wid
     val graph = (context.applicationContext as MoonBagsApp).graph
     val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
     val savedCoin = context.getSharedPreferences("widget_coins", Context.MODE_PRIVATE).getString("coin_$appWidgetId", null)
-    val coinId = graph.db.widgets().get(appWidgetId)?.coinId?.takeIf { it.isNotBlank() } ?: savedCoin ?: "bitcoin"
+    val coinId = graph.db.widgets().get(appWidgetId)?.coinId?.takeIf { it.isNotBlank() }
+        ?: savedCoin?.takeIf { it.isNotBlank() }
+        ?: ""
+    if (coinId.isBlank()) {
+        return CoinCard(name = "Choose coin", price = "—", percent = "—", up = true, cap = "—", volume = "—", spark = emptyList())
+    }
     val quote = graph.db.market().quotes().find { it.coinId == coinId }
     val currency = quote?.currency?.ifBlank { "usd" } ?: "usd"
     val fetched = runCatching { graph.market.screenerVolume(coinId) }.getOrDefault(0.0)

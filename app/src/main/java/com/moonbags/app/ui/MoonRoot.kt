@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -90,12 +91,14 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,6 +113,7 @@ import coil.compose.AsyncImage
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.moonbags.app.R
 import com.moonbags.app.data.local.QuoteEntity
 import com.moonbags.app.data.remote.SearchCoinDto
 import com.moonbags.app.data.media.samsungGalleryIntent
@@ -123,7 +127,10 @@ import com.moonbags.app.data.local.WidgetConfigEntity
 import com.moonbags.app.data.settings.UserSettings
 import com.moonbags.app.widget.WidgetKinds
 import com.moonbags.app.widget.WidgetSnap
+import com.moonbags.app.widget.cmcSpot
+import com.moonbags.app.widget.edgeSparkBitmap
 import com.moonbags.app.widget.render
+import java.util.Locale
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -251,7 +258,6 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
     val sub = parseHex(state.settings.subtextColor)
     var query by remember { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<SearchCoinDto>>(emptyList()) }
-    var detail by remember { mutableStateOf<SearchCoinDto?>(null) }
     var lift by remember { mutableFloatStateOf(0f) }
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragStart by remember { mutableIntStateOf(-1) }
@@ -378,18 +384,6 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                         volume = cardVolumes[quote.coinId] ?: quote.volume24h,
                         dragging = dragging,
                         lift = if (dragging) dragDy else animatedShift,
-                        onOpen = {
-                            detail = SearchCoinDto(
-                                id = quote.coinId,
-                                symbol = quote.symbol,
-                                name = quote.name,
-                                price = quote.price,
-                                marketCap = quote.marketCap,
-                                image = quote.imageUrl.orEmpty(),
-                                change24h = quote.change24h,
-                                spark = quote.sparkline,
-                            )
-                        },
                         onRemove = {
                             vm.patch { it.copy(watchIds = watch.filterNot { id -> id == quote.coinId }.joinToString(",")) }
                         },
@@ -438,8 +432,8 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                     anim.animateTo(target, tween(ms, easing = SheetEase)) { lift = value }
                 }
             }
-            BackHandler(enabled = detail != null || progress > 0.08f) {
-                if (detail != null) detail = null else glide(0f, 260)
+            BackHandler(enabled = progress > 0.08f) {
+                glide(0f, 260)
             }
             Box(
                 Modifier
@@ -501,7 +495,12 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                                         .padding(bottom = 10.dp)
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(parseHex(state.settings.cardColor).copy(alpha = state.settings.menuAlpha.coerceIn(0.2f, 1f)))
-                                        .clickable { detail = hit }
+                                        .clickable {
+                                            vm.addWatched(hit)
+                                            query = ""
+                                            hits = emptyList()
+                                            glide(0f, 260)
+                                        }
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -525,20 +524,6 @@ private fun TapePage(state: DeskState, vm: MoonViewModel, onWidgets: () -> Unit,
                         }
                     }
                 }
-            }
-        }
-        detail?.let { hit ->
-            Box(Modifier.zIndex(4f).fillMaxSize()) {
-            CoinDetailPage(hit, currency, vm, sub, onBack = { detail = null }, onAdd = {
-                vm.addWatched(hit)
-                detail = null
-                query = ""
-                hits = emptyList()
-                scope.launch {
-                    val anim = Animatable(lift)
-                    anim.animateTo(0f, tween(260, easing = SheetEase)) { lift = value }
-                }
-            })
             }
         }
     }
@@ -618,7 +603,6 @@ private fun WatchedRow(
     volume: Double = quote.volume24h,
     dragging: Boolean,
     lift: Float,
-    onOpen: () -> Unit,
     onRemove: () -> Unit,
     onGrab: () -> Unit,
     onSlide: (Float) -> Unit,
@@ -688,7 +672,7 @@ private fun WatchedRow(
                             "up"
                         }
                         when (outcome) {
-                            "up" -> onOpen()
+                            "up" -> Unit
                             "side" -> {
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -815,326 +799,6 @@ private fun MiniSpark(raw: String, up: Boolean, modifier: Modifier) {
 
 private fun tapePrice(price: Double, currency: String) = CompactMoney.price(price, currency)
 
-@Composable
-private fun CoinDetailPage(hit: SearchCoinDto, currency: String, vm: MoonViewModel, sub: Color, onBack: () -> Unit, onAdd: () -> Unit) {
-    var stats by remember(hit.id) { mutableStateOf<com.moonbags.app.data.repo.CoinStats?>(null) }
-    var failed by remember(hit.id) { mutableStateOf<String?>(null) }
-    var candles by remember(hit.id) { mutableStateOf(false) }
-    var capAxis by remember(hit.id) { mutableStateOf(false) }
-    var scrub by remember(hit.id) { mutableFloatStateOf(-1f) }
-    var range by remember(hit.id) { mutableStateOf("24h") }
-    var chartReady by remember(hit.id) { mutableStateOf(false) }
-    var rangeCaps by remember(hit.id) { mutableStateOf<List<Double>>(emptyList()) }
-    var rangePrices by remember(hit.id) { mutableStateOf<List<Double>>(emptyList()) }
-    var detailRefreshing by remember(hit.id) { mutableStateOf(false) }
-    val refreshingDetail by rememberUpdatedState(detailRefreshing)
-    var detailPull by remember(hit.id) { mutableFloatStateOf(0f) }
-    val detailThreshold = with(LocalDensity.current) { 80.dp.toPx() }
-    val detailPullScroll = remember(hit.id) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (detailPull <= 0f || available.y >= 0f || refreshingDetail) return Offset.Zero
-                val eat = kotlin.math.min(detailPull, -available.y)
-                detailPull -= eat
-                return Offset(0f, -eat)
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (refreshingDetail || source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
-                detailPull = (detailPull + available.y * 0.5f).coerceAtMost(detailThreshold * 1.5f)
-                return Offset(0f, available.y)
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (detailPull >= detailThreshold && !refreshingDetail) {
-                    detailRefreshing = true
-                    stats = null
-                    stats = runCatching { vm.coinStats(hit) }.getOrNull()
-                    detailRefreshing = false
-                }
-                detailPull = 0f
-                return Velocity.Zero
-            }
-        }
-    }
-    LaunchedEffect(hit.id) {
-        failed = null
-        stats = runCatching { vm.coinStats(hit) }
-            .onFailure { failed = it.message ?: "Could not load this coin" }
-            .getOrNull()
-            ?.also { if (it.error.isNotBlank()) failed = it.error }
-    }
-    var activeRange by remember(hit.id) { mutableStateOf("") }
-    LaunchedEffect(hit.id, range) {
-        val requested = range
-        val next = runCatching { vm.detailSeries(hit, requested) }.getOrNull()
-        if (requested != range) return@LaunchedEffect
-        if (next != null && next.first.size >= 2) {
-            rangePrices = next.first
-            rangeCaps = next.second
-            activeRange = requested
-        }
-        chartReady = true
-    }
-    val price = stats?.price?.takeIf { it > 0 } ?: hit.price
-    val cap = stats?.marketCap?.takeIf { it > 0 } ?: hit.marketCap
-    val sparkPrices = hit.spark.split(",").mapNotNull { it.toDoubleOrNull() }
-    val usingRange = activeRange == range && rangePrices.size >= 2
-    val chartSeries = marketCapLine(
-        if (usingRange) rangePrices else sparkPrices,
-        if (usingRange) rangeCaps else emptyList(),
-        price,
-        cap,
-    )
-    val chartNote = when {
-        chartSeries.size >= 2 -> null
-        !chartReady -> "Loading chart"
-        else -> failed ?: "No price history returned"
-    }
-    val scrubIndex = if (scrub < 0f || chartSeries.isEmpty()) -1 else (scrub * (chartSeries.size - 1)).toInt().coerceIn(0, chartSeries.lastIndex)
-    Box(Modifier.fillMaxSize().background(Color(0xFF0E0E10)).statusBarsPadding().nestedScroll(detailPullScroll)) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("Back", color = Color.White) }
-            Column(Modifier.weight(1f)) {
-                Text(hit.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(hit.symbol.uppercase(), color = Color(0xFF8E8E93), fontSize = 13.sp)
-            }
-            TextButton(onClick = onAdd) { Text("Add", color = Color.White) }
-        }
-        Text(CompactMoney.price(if (scrubIndex >= 0 && !capAxis && scrubIndex <= rangePrices.lastIndex) rangePrices[scrubIndex] else price, currency), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-        Text((if (hit.change24h >= 0) "+" else "") + String.format("%.2f%%", hit.change24h), color = if (hit.change24h >= 0) Color(0xFF3DDC84) else Color(0xFFFF6B81))
-        val context = LocalContext.current
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("24h", "1week", "1month", "All").forEach { label ->
-                FilterChip(
-                    selected = range == label,
-                    onClick = { range = label },
-                    label = { Text(label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = sub,
-                        selectedLabelColor = Color.White,
-                    ),
-                )
-            }
-        }
-        Box(Modifier.fillMaxWidth().fullBleed(16.dp).height(280.dp)) {
-            DetailChart(chartSeries, emptyList(), hit.change24h >= 0, false, scrub, currency) { scrub = it }
-            if (chartSeries.size < 2) {
-                Text(
-                    chartNote ?: "Loading chart",
-                    color = Color(0xFF8E8E93),
-                    fontSize = 14.sp,
-                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
-            }
-        }
-        StatRow("Market cap", moneyOrDash(cap, currency))
-        StatRow("24h volume", if ((stats?.volume ?: 0.0) > 0.0) CompactMoney.cap(stats?.volume ?: 0.0, currency) else "—")
-        StatRow("Circulating supply", countOrDash(stats?.circulating ?: 0.0))
-        StatRow("All-time high", moneyOrDash(stats?.ath ?: 0.0, currency))
-        StatRow("Mintable", mintableOrDash(stats?.mintable ?: ""))
-        StatRow("Holders", countLabel(stats?.holders ?: ""))
-        StatRow("Network", networkName(stats?.network?.ifBlank { hit.chain } ?: hit.chain))
-        StatRow(
-            "Contract",
-            textOrDash(stats?.contract ?: ""),
-            onClick = {
-                val address = stats?.contract?.trim().orEmpty()
-                if (address.isBlank() || address == "—") return@StatRow
-                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Contract", address))
-            },
-        )
-    }
-        if (detailRefreshing || detailPull > 4f) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(28.dp),
-                color = Color.White,
-                strokeWidth = 2.dp,
-            )
-        }
-    }
-}
-
-@Composable
-private fun StatRow(label: String, value: String, onClick: (() -> Unit)? = null) {
-    val shown = value.trim().ifBlank { "—" }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = Color(0xFFA1A1AA), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.weight(1f).widthIn(min = 12.dp))
-        Text(
-            shown,
-            color = Color(0xFFF4F4F5),
-            fontSize = 15.sp,
-            textAlign = androidx.compose.ui.text.style.TextAlign.End,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(min = 36.dp, max = 190.dp),
-        )
-    }
-}
-
-private fun moneyOrDash(value: Double, currency: String) = if (value > 0.0 && !value.isNaN()) CompactMoney.format(value, currency) else "—"
-
-private fun countOrDash(value: Double) = if (value > 0.0 && !value.isNaN()) CompactMoney.format(value, "usd").removePrefix("$") else "—"
-
-private fun textOrDash(value: String): String {
-    val trimmed = value.trim()
-    return if (trimmed.isEmpty() || trimmed == "null") "—" else trimmed
-}
-
-private fun mintableOrDash(value: String): String = when (value.trim().lowercase()) {
-    "yes" -> "Yes"
-    "no" -> "No"
-    else -> "—"
-}
-
-private fun countTextOrDash(value: String): String {
-    val trimmed = value.trim()
-    val number = trimmed.replace(",", "").toDoubleOrNull()
-    return when {
-        number != null && number > 0.0 -> countOrDash(number)
-        trimmed.isEmpty() || trimmed == "—" -> "—"
-        else -> trimmed
-    }
-}
-
-private fun networkName(raw: String): String {
-    val key = raw.trim().lowercase()
-    if (key.isEmpty()) return "—"
-    return when (key) {
-        "sol", "solana", "solona" -> "Solana"
-        "eth", "ethereum" -> "Ethereum"
-        "base" -> "Base"
-        "bsc", "bnb", "binance-smart-chain" -> "BNB Chain"
-        "polygon", "matic", "polygon-pos" -> "Polygon"
-        "arb", "arbitrum", "arbitrum-one" -> "Arbitrum"
-        "op", "optimism", "optimistic-ethereum" -> "Optimism"
-        "avax", "avalanche" -> "Avalanche"
-        "tron", "trx" -> "Tron"
-        "sui" -> "Sui"
-        else -> raw.trim().replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-    }
-}
-
-@Composable
-private fun Modifier.fullBleed(extra: Dp): Modifier = layout { measurable, constraints ->
-    val extraPx = extra.roundToPx()
-    val parentWidth = constraints.maxWidth
-    val childWidth = if (parentWidth == androidx.compose.ui.unit.Constraints.Infinity) parentWidth else parentWidth + extraPx * 2
-    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = childWidth))
-    layout(parentWidth, placeable.height) {
-        placeable.place(-extraPx, 0)
-    }
-}
-
-@Composable
-private fun DetailChart(
-    values: List<Double>,
-    bars: List<com.moonbags.app.data.repo.Ohlc>,
-    up: Boolean,
-    candles: Boolean,
-    scrub: Float,
-    currency: String,
-    onScrub: (Float) -> Unit,
-) {
-    val color = if (up) Color(0xFF3DDC84) else Color(0xFFFF6B81)
-    val minValue = if (candles && bars.size >= 2) bars.minOf { it.low } else values.minOrNull() ?: 0.0
-    val maxValue = (if (candles && bars.size >= 2) bars.maxOf { it.high } else values.maxOrNull() ?: 0.0).let { if (it == minValue) it + 1 else it }
-    val midValue = (minValue + maxValue) / 2.0
-    Row(Modifier.fillMaxWidth().height(280.dp)) {
-    val chartView = androidx.compose.ui.platform.LocalView.current
-    Canvas(
-        Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .pointerInput(values) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    val pressedAt = System.currentTimeMillis()
-                    var held = false
-                    onScrub((down.position.x / size.width).coerceIn(0f, 1f))
-                    drag(down.id) { change ->
-                        if (!held && System.currentTimeMillis() - pressedAt >= viewConfiguration.longPressTimeoutMillis) {
-                            held = true
-                            chartView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                                chartView.context.getSystemService(android.os.Vibrator::class.java)
-                                    ?.vibrate(android.os.VibrationEffect.createOneShot(55, 255))
-                            }
-                        }
-                        onScrub((change.position.x / size.width).coerceIn(0f, 1f))
-                        change.consume()
-                    }
-                }
-            },
-    ) {
-        if (values.size < 2 && bars.size < 2) return@Canvas
-        val min = minValue
-        val max = maxValue
-        val left = 0f
-        val right = size.width
-        val top = 12.dp.toPx()
-        val bottom = size.height - 12.dp.toPx()
-        fun yOf(value: Double) = bottom - ((value - min) / (max - min)).toFloat() * (bottom - top)
-        if (!candles) {
-            val path = androidx.compose.ui.graphics.Path()
-            values.forEachIndexed { index, value ->
-                val x = left + index / (values.size - 1f) * (right - left)
-                val y = yOf(value)
-                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
-        } else {
-            val chunks = if (bars.size >= 2) bars else {
-                val group = (values.size / 28).coerceAtLeast(1)
-                values.chunked(group).map { chunk -> com.moonbags.app.data.repo.Ohlc(chunk.first(), chunk.max(), chunk.min(), chunk.last()) }
-            }
-            val slot = (right - left) / chunks.size.coerceAtLeast(1)
-            chunks.forEachIndexed { index, candle ->
-                val x = left + index * slot + slot / 2f
-                val rising = candle.close >= candle.open
-                val paint = if (rising) Color(0xFF3DDC84) else Color(0xFFFF6B81)
-                drawLine(paint, Offset(x, yOf(candle.high)), Offset(x, yOf(candle.low)), strokeWidth = 1.5.dp.toPx())
-                val bodyTop = yOf(maxOf(candle.open, candle.close))
-                val bodyBottom = yOf(minOf(candle.open, candle.close)).coerceAtLeast(bodyTop + 1f)
-                drawRect(paint, topLeft = Offset(x - slot * 0.28f, bodyTop), size = androidx.compose.ui.geometry.Size(slot * 0.56f, bodyBottom - bodyTop))
-            }
-        }
-        if (scrub >= 0f) {
-            val x = left + scrub.coerceIn(0f, 1f) * (right - left)
-            drawLine(Color.White.copy(alpha = 0.7f), Offset(x, top), Offset(x, bottom), strokeWidth = 1.dp.toPx())
-        }
-    }
-        if (values.size >= 2 || bars.size >= 2) {
-            Column(
-                Modifier.width(76.dp).fillMaxHeight().padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.End,
-            ) {
-                listOf(maxValue, midValue, minValue).forEach { mark ->
-                    Text(CompactMoney.cap(mark, currency), color = Color(0xFF8E8E93), fontSize = 11.sp, maxLines = 1)
-                }
-            }
-        }
-    }
-}
-
-private fun marketCapLine(prices: List<Double>, caps: List<Double>, price: Double, marketCap: Double): List<Double> {
-    if (caps.size >= 2 && price > 0.0 && caps.average() > price * 5.0) return caps
-    if (prices.size >= 2 && price > 0.0 && marketCap > 0.0) return prices.map { marketCap * (it / price) }
-    if (caps.size >= 2) return caps
-    return emptyList()
-}
-
 private fun parseHex(hex: String): Color = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color(0xFF8E8E93))
 
 private val BasicColors = listOf(
@@ -1234,28 +898,21 @@ private fun StudioPage(state: DeskState, vm: MoonViewModel) {
     val shape = RoundedCornerShape(18.dp)
     val levels = listOf(6, 8, 10, 12, 14)
     val selected = levels.firstOrNull { kotlin.math.abs((1f - it / 100f) - settings.widgetAlpha) < 0.004f } ?: 6
-    val configs = state.widgets.map<WidgetConfigEntity, WidgetConfigEntity?> { it }.ifEmpty { listOf(null) }
+    val fillAlpha = widgetPlateAlpha(settings.widgetAlpha)
+    val volumes by vm.cardVolumes.collectAsStateWithLifecycle()
+    var picking by remember { mutableStateOf<WidgetConfigEntity?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        configs.forEach { config ->
-            val snap = render(
-                config ?: com.moonbags.app.data.local.WidgetConfigEntity(0, WidgetKinds.MCAP, "bitcoin", false, null, settings.scrim, false, 1f - selected / 100f),
-                settings.currency,
-                settings.hideBalances,
-                state.global,
-                state.quotes,
-                state.holdings,
-                null,
-            )
-            Box(Modifier.fillMaxWidth().clip(shape).background(card)) {
-                WidgetPreview(settings, config, snap)
-            }
-        }
         Column(
             Modifier.fillMaxWidth().clip(shape).background(card).padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Widget Transparency", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 levels.forEach { percent ->
                     val on = percent == selected
                     Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
@@ -1277,7 +934,211 @@ private fun StudioPage(state: DeskState, vm: MoonViewModel) {
                 }
             }
         }
+        state.widgets.forEach { config ->
+            val snap = render(
+                config,
+                settings.currency,
+                settings.hideBalances,
+                state.global,
+                state.quotes,
+                state.holdings,
+                null,
+            )
+            val spark = config.kind == WidgetKinds.SPARK || config.kind == WidgetKinds.SPARK_BAR
+            Box(
+                Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (config.kind == WidgetKinds.MCAP) {
+                    MarketCapHomePreview(state, snap, fillAlpha)
+                } else if (spark) {
+                    SparkHomePreview(
+                        state,
+                        config,
+                        snap,
+                        fillAlpha,
+                        volumes,
+                        bar = config.kind == WidgetKinds.SPARK_BAR,
+                        onPick = { picking = config },
+                    )
+                } else {
+                    WidgetPreview(settings, config, snap)
+                }
+            }
+        }
     }
+    picking?.let { config ->
+        CoinPickDialog(
+            state = state,
+            currentId = config.coinId,
+            onClose = { picking = null },
+            onPick = { coinId ->
+                vm.setWidgetCoin(config, coinId)
+                picking = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun CoinPickDialog(state: DeskState, currentId: String, onClose: () -> Unit, onPick: (String) -> Unit) {
+    val watch = state.settings.watchIds.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    val quotes = state.quotes.filter { it.coinId in watch }
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+        title = { Text("Choose coin") },
+        text = {
+            Column(Modifier.height(360.dp).verticalScroll(rememberScrollState())) {
+                if (quotes.isEmpty()) {
+                    Text("Add a coin on the main page first.", color = Color(0xFF8E8E93))
+                }
+                quotes.forEach { quote ->
+                    val on = quote.coinId == currentId
+                    TextButton(onClick = { onPick(quote.coinId) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            (if (on) "✓ " else "") + quote.symbol.uppercase() + " · " + quote.name,
+                            modifier = Modifier.fillMaxWidth(),
+                            color = if (on) Color(0xFF3DDC84) else Color.White,
+                        )
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SparkHomePreview(
+    state: DeskState,
+    config: WidgetConfigEntity,
+    snap: WidgetSnap,
+    fillAlpha: Float,
+    volumes: Map<String, Double>,
+    bar: Boolean,
+    onPick: () -> Unit,
+) {
+    val quote = state.quotes.find { it.coinId == config.coinId }
+    val currency = state.settings.currency
+    val name = quote?.name?.takeIf { it.isNotBlank() } ?: if (config.coinId.isBlank()) "Choose coin" else snap.title
+    val price = if (quote == null) "—" else snap.primary
+    val up = (quote?.change24h ?: 0.0) >= 0
+    val percent = if (quote == null) "—" else String.format(Locale.US, "%.1f%%", kotlin.math.abs(quote.change24h))
+    val cap = wholeDollars(quote?.marketCap ?: 0.0, currency)
+    val volume = volumes[config.coinId]?.takeIf { it > 0.0 } ?: quote?.volume24h ?: 0.0
+    val spark = if (snap.spark.size > 1) snap.spark else quote?.sparkline.orEmpty().split(",").mapNotNull { it.toDoubleOrNull() }
+    val muted = Color(0xFF9A9A9A)
+    val change = Color(if (up) 0xFF3DDC84 else 0xFFFF3B30)
+    val chart = remember(spark, up) {
+        if (spark.size < 2) null else edgeSparkBitmap(spark, up, 512, 96, 4f).asImageBitmap()
+    }
+    Box(
+        Modifier
+            .then(if (bar) Modifier.fillMaxWidth().height(156.dp) else Modifier.size(180.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF121212).copy(alpha = fillAlpha))
+            .clickable(onClick = onPick),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Icon(painterResource(R.drawable.ic_more), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(Modifier.height(26.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(price, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Spacer(Modifier.width(8.dp))
+                    Text(percent + if (quote == null) "" else if (up) " ▲" else " ▼", color = if (quote == null) Color.White else change, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Market Cap", color = muted, fontSize = 12.sp, maxLines = 1)
+                        Spacer(Modifier.height(2.dp))
+                        Text(cap, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("24h Volume", color = muted, fontSize = 12.sp, maxLines = 1)
+                        Spacer(Modifier.height(2.dp))
+                        Text(if (volume > 0.0) CompactMoney.cap(volume, currency) else "—", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (chart != null) {
+                Image(chart, contentDescription = "Sparkline", modifier = Modifier.fillMaxWidth().height(48.dp), contentScale = ContentScale.FillBounds)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketCapHomePreview(state: DeskState, snap: WidgetSnap, fillAlpha: Float) {
+    val currency = state.settings.currency
+    val btc = state.quotes.find { it.symbol.equals("BTC", true) }
+    val xrp = state.quotes.find { it.symbol.equals("XRP", true) }
+    val percentNumber = snap.secondary.removePrefix("+").removePrefix("-").removeSuffix("%").trim().toDoubleOrNull()
+    val percent = if (percentNumber != null) String.format(Locale.US, "%.1f%%", kotlin.math.abs(percentNumber)) else snap.secondary.removePrefix("+").removePrefix("-")
+    val change = Color(if (snap.up) 0xFF3DDC84 else 0xFFFF3B30)
+    val muted = Color(0xFF9A9A9A)
+    Box(
+        Modifier.fillMaxWidth().height(118.dp).clip(RoundedCornerShape(18.dp)).background(Color(0xFF121212).copy(alpha = fillAlpha)),
+    ) {
+        Column(Modifier.fillMaxSize().padding(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Moon Bags", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                Icon(painterResource(R.drawable.ic_refresh), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(12.dp))
+                Icon(painterResource(R.drawable.ic_more), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.height(2.dp))
+            Row(Modifier.height(26.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(snap.primary, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Spacer(Modifier.width(8.dp))
+                Text(percent + if (snap.up) " ▲" else " ▼", color = change, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text("BITCOIN", color = muted, fontSize = 12.sp, maxLines = 1)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if ((btc?.price ?: 0.0) > 0.0) cmcSpot(btc?.price ?: 0.0, currency) else "—",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("XRP", color = muted, fontSize = 12.sp, maxLines = 1)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if ((xrp?.price ?: 0.0) > 0.0) cmcSpot(xrp?.price ?: 0.0, currency) else "—",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun widgetPlateAlpha(stored: Float): Float {
+    val choices = floatArrayOf(0.94f, 0.92f, 0.90f, 0.88f, 0.86f)
+    return choices.firstOrNull { kotlin.math.abs(it - stored) < 0.004f } ?: 0.94f
+}
+
+private fun wholeDollars(value: Double, currency: String): String {
+    if (!value.isFinite() || value <= 0.0) return "—"
+    return CompactMoney.symbol(currency) + String.format(Locale.US, "%,.0f", value)
 }
 
 private fun opaque(hex: String): String {
@@ -1475,12 +1336,12 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
                     "keys" to "CMC API Key",
                 ),
                 line,
-                settings.menuAlpha,
+                settings.cardAlpha,
                 onMenu,
             )
         }
         if (menu == "general") {
-            SettingPanel(settings.menuAlpha) {
+            SettingPanel(settings.cardAlpha) {
                 Text("Fiat", color = Color.White)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("usd", "eur", "gbp", "jpy").forEach { code ->
@@ -1506,12 +1367,12 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
                     "theme-corners" to "Corners",
                 ),
                 line,
-                settings.menuAlpha,
+                settings.cardAlpha,
                 onMenu,
             )
         }
         if (menu == "theme-cards") {
-            SettingPanel(settings.menuAlpha) {
+            SettingPanel(settings.cardAlpha) {
                 ToneControl("Card background", settings.cardColor) { value -> vm.patch { it.copy(cardColor = value) } }
                 ThinSlider("Transparency", (1f - settings.cardAlpha) * 100f, 0f..92f, slider, sub) { value ->
                     vm.patch { it.copy(cardAlpha = (1f - value / 100f).coerceIn(0.08f, 1f)) }
@@ -1520,7 +1381,7 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
             }
         }
         if (menu == "theme-search") {
-            SettingPanel(settings.menuAlpha) {
+            SettingPanel(settings.cardAlpha) {
                 ToneControl("Search pill", settings.searchPillColor) { value -> vm.patch { it.copy(searchPillColor = value) } }
                 ToneControl("Search bar", settings.searchBarColor) { value -> vm.patch { it.copy(searchBarColor = value) } }
                 ThinSlider("Pill border", settings.pillBorderAlpha * 100f, 0f..80f, slider, sub) { value ->
@@ -1529,7 +1390,7 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
             }
         }
         if (menu == "theme-background") {
-            SettingPanel(settings.menuAlpha) {
+            SettingPanel(settings.cardAlpha) {
                 MediaPick("Settings background") { uri -> vm.importMedia(uri, "settings") { current, path -> current.copy(settingsPath = path) } }
                 if (!settings.settingsPath.isNullOrBlank()) {
                     TextButton(onClick = { vm.patch { it.copy(settingsPath = null) } }) { Text("Remove background", color = Color.White) }
@@ -1537,19 +1398,19 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
             }
         }
         if (menu == "theme-text") {
-            SettingPanel(settings.menuAlpha) {
+            SettingPanel(settings.cardAlpha) {
                 ToneControl("Slider color", settings.sliderColor) { value -> vm.patch { it.copy(sliderColor = value) } }
                 ToneControl("Subtext color", settings.subtextColor) { value -> vm.patch { it.copy(subtextColor = value) } }
                 ThinSlider("Type", settings.fontScale, 0.9f..1.2f, slider, sub) { value -> vm.patch { it.copy(fontScale = value) } }
             }
         }
         if (menu == "theme-corners") {
-            SettingPanel(settings.menuAlpha) {
+            SettingPanel(settings.cardAlpha) {
                 ThinSlider("Corners", settings.radiusDp.toFloat(), 0f..36f, slider, sub) { value -> vm.patch { it.copy(radiusDp = value.toInt().coerceIn(0, 36)) } }
             }
         }
         if (menu == "splash") {
-            SettingPanel(settings.menuAlpha) {
+            SettingPanel(settings.cardAlpha) {
                 ThinSlider("Splash seconds", settings.splashSeconds.toFloat(), 1f..5f, slider, sub) { value -> vm.patch { it.copy(splashSeconds = value.toInt().coerceIn(1, 5)) } }
                 MediaPick("Splash image or GIF") { uri -> vm.importMedia(uri, "splash") { current, path -> current.copy(splashPath = path) } }
                 TextButton(onClick = { vm.patch { it.copy(splashPath = null) } }) { Text("Reset splash", color = sub) }
@@ -1558,7 +1419,7 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
         if (menu == "tap") {
             var picking by remember { mutableStateOf(false) }
             BackHandler(enabled = picking) { picking = false }
-            SettingPanel(settings.menuAlpha) {
+            SettingPanel(settings.cardAlpha) {
                 Button(
                     onClick = { picking = true },
                     modifier = Modifier.fillMaxWidth(),
@@ -1577,7 +1438,7 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
         if (menu == "keys") {
             var draft by remember { mutableStateOf("") }
             var saved by remember { mutableStateOf(vm.currentCmcKey()) }
-            SettingPanel(settings.menuAlpha) {
+            SettingPanel(settings.cardAlpha) {
                 OutlinedTextField(
                     draft,
                     { draft = it },
