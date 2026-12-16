@@ -1,3 +1,5 @@
+@file:OptIn(androidx.glance.ExperimentalGlanceApi::class)
+
 package com.moonbags.app.widget
 
 import android.content.Context
@@ -487,9 +489,10 @@ private fun Chrome(
     )
     val plate = snap.background?.let { raw -> clipToWidget(raw, widthPx, heightPx, cornerPx) }
     Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .cornerRadius(outlineDp.dp),
+        modifier = run {
+            val base = GlanceModifier.fillMaxSize().cornerRadius(outlineDp.dp)
+            if (open != null) base.quietClick(open) else base
+        },
     ) {
         if (plate != null) {
             Image(provider = ImageProvider(plate), contentDescription = null, modifier = GlanceModifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
@@ -531,7 +534,7 @@ private fun Chrome(
                         Image(
                             provider = ImageProvider(if (snap.hidden) R.drawable.ic_eye_off else R.drawable.ic_eye),
                             contentDescription = "Toggle privacy",
-                            modifier = GlanceModifier.size(18.dp).clickable(privacyClick()),
+                            modifier = GlanceModifier.size(18.dp).quietClick(privacyClick()),
                         )
                     }
                 }
@@ -543,16 +546,21 @@ private fun Chrome(
 }
 
 private fun launchAction(context: Context, pkg: String): Action? {
-    if (pkg.isBlank()) return null
-    val intent = context.packageManager.getLaunchIntentForPackage(pkg.trim()) ?: return null
-    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    return actionStartActivity(intent)
+    val name = pkg.trim()
+    if (name.isBlank()) return null
+    val intent = context.packageManager.getLaunchIntentForPackage(name) ?: return null
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+    val options = android.app.ActivityOptions.makeBasic().toBundle()
+    return actionStartActivity(intent, androidx.glance.action.actionParametersOf(), options)
 }
+
+private fun GlanceModifier.quietClick(action: Action): GlanceModifier =
+    clickable(action, R.drawable.widget_no_ripple)
 
 @Composable
 private fun ColumnScope.OpenBody(open: Action?, body: @Composable ColumnScope.() -> Unit) {
     val modifier = GlanceModifier.fillMaxWidth().defaultWeight()
-    if (open == null) Column(modifier) { body() } else Column(modifier.clickable(open)) { body() }
+    if (open == null) Column(modifier) { body() } else Column(modifier.quietClick(open)) { body() }
 }
 
 private fun refreshClick() = actionRunCallback<RefreshAction>()
@@ -571,7 +579,7 @@ private fun RefreshFoot(note: String, wide: Boolean = true) {
         Image(
             provider = ImageProvider(R.drawable.ic_refresh),
             contentDescription = if (note.isBlank()) "Refresh" else note,
-            modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
+            modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).quietClick(refreshClick()),
             colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(Color(0xFFE8E6E6).copy(alpha = 0.65f))),
         )
     }
@@ -614,6 +622,7 @@ class TotalMarketCapWidget : GlanceAppWidget() {
                 showBitcoinArrow = btc > 0.0 && btcChange != null,
                 showXrpArrow = xrp > 0.0 && xrpChange != null,
                 fillAlpha = snap.alpha,
+                tapPackage = snap.tapPackage,
             )
         }
     }
@@ -631,20 +640,23 @@ private fun MarketCapCard(
     showBitcoinArrow: Boolean,
     showXrpArrow: Boolean,
     fillAlpha: Float,
+    tapPackage: String,
 ) {
-    val settings = actionStartActivity(
+    val open = launchAction(LocalContext.current, tapPackage)
+    val widgets = actionStartActivity(
         Intent(LocalContext.current, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("open_widgets", true),
+        androidx.glance.action.actionParametersOf(),
+        android.app.ActivityOptions.makeBasic().toBundle(),
     )
     val muted = Color(0xFF9A9A9A)
     val change = Color(if (up) 0xFF3DDC84 else 0xFFFF3B30)
-    Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .cornerRadius(18.dp)
-            .background(ColorProvider(widgetFill(fillAlpha))),
-    ) {
+    val plate = GlanceModifier
+        .fillMaxSize()
+        .cornerRadius(18.dp)
+        .background(ColorProvider(widgetFill(fillAlpha)))
+    Box(modifier = if (open != null) plate.quietClick(open) else plate) {
         Column(modifier = GlanceModifier.fillMaxSize().padding(10.dp)) {
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -656,14 +668,14 @@ private fun MarketCapCard(
                 Image(
                     provider = ImageProvider(R.drawable.ic_refresh),
                     contentDescription = "Refresh",
-                    modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
+                    modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).quietClick(refreshClick()),
                     colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
                 )
                 Spacer(modifier = GlanceModifier.width(12.dp))
                 Image(
                     provider = ImageProvider(R.drawable.ic_more),
                     contentDescription = "Widget settings",
-                    modifier = GlanceModifier.size(18.dp).clickable(settings),
+                    modifier = GlanceModifier.size(18.dp).quietClick(widgets),
                     colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
                 )
             }
@@ -736,7 +748,7 @@ class SingleCoinWidget : GlanceAppWidget() {
             Chrome(snap, showTitle = false, tapBody = false, contentPadding = if (tight) 8.dp else if (roomy) 14.dp else 12.dp) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     val body = GlanceModifier.defaultWeight().background(ColorProvider(Color.Transparent))
-                    Column(modifier = if (open != null) body.clickable(open) else body) {
+                    Column(modifier = if (open != null) body.quietClick(open) else body) {
                         Text(snap.title, style = TextStyle(color = ColorProvider(Paper), fontSize = if (tight) 11.sp else if (roomy) 18.sp else 13.sp, fontWeight = FontWeight.Bold))
                         Text(snap.primary, style = TextStyle(color = ColorProvider(White), fontSize = if (roomy) 16.sp else 12.sp))
                     }
@@ -745,7 +757,7 @@ class SingleCoinWidget : GlanceAppWidget() {
                         Image(
                             provider = ImageProvider(chart),
                             contentDescription = "Trend",
-                            modifier = if (open != null) chartMod.clickable(open) else chartMod,
+                            modifier = if (open != null) chartMod.quietClick(open) else chartMod,
                             contentScale = ContentScale.FillBounds,
                         )
                     }
@@ -765,7 +777,7 @@ class PillWidget : GlanceAppWidget() {
             Chrome(snap, showTitle = false, tapBody = false, showRefresh = false, contentPadding = 8.dp) {
                 Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     val body = GlanceModifier.defaultWeight()
-                    Column(modifier = if (open != null) body.clickable(open) else body) {
+                    Column(modifier = if (open != null) body.quietClick(open) else body) {
                         Text(snap.title, style = TextStyle(color = ColorProvider(White), fontSize = 8.8.sp, fontWeight = FontWeight.Medium), maxLines = 1)
                         Text(snap.primary, style = TextStyle(color = ColorProvider(Paper), fontSize = 14.4.sp, fontWeight = FontWeight.Bold), maxLines = 1)
                     }
@@ -830,20 +842,23 @@ private fun cardDollars(value: Double, currency: String): String {
 }
 
 @Composable
-private fun CoinCardLayout(card: CoinCard, fillAlpha: Float) {
-    val open = actionStartActivity(
-        Intent(LocalContext.current, MainActivity::class.java)
+private fun CoinCardLayout(card: CoinCard, fillAlpha: Float, tapPackage: String) {
+    val context = LocalContext.current
+    val tap = launchAction(context, tapPackage)
+    val widgets = actionStartActivity(
+        Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra("open_widgets", true),
+        androidx.glance.action.actionParametersOf(),
+        android.app.ActivityOptions.makeBasic().toBundle(),
     )
     val muted = Color(0xFF9A9A9A)
     val change = Color(if (card.up) 0xFF3DDC84 else 0xFFFF3B30)
-    Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .cornerRadius(18.dp)
-            .background(ColorProvider(widgetFill(fillAlpha))),
-    ) {
+    val plate = GlanceModifier
+        .fillMaxSize()
+        .cornerRadius(18.dp)
+        .background(ColorProvider(widgetFill(fillAlpha)))
+    Box(modifier = if (tap != null) plate.quietClick(tap) else plate) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
         Column(modifier = GlanceModifier.fillMaxWidth().padding(10.dp)) {
             Column(modifier = GlanceModifier.fillMaxWidth()) {
@@ -857,14 +872,14 @@ private fun CoinCardLayout(card: CoinCard, fillAlpha: Float) {
                     Image(
                         provider = ImageProvider(R.drawable.ic_refresh),
                         contentDescription = "Refresh",
-                        modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).clickable(refreshClick()),
+                        modifier = GlanceModifier.size(18.dp).background(ColorProvider(Color.Transparent)).quietClick(refreshClick()),
                         colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
                     )
                     Spacer(modifier = GlanceModifier.width(12.dp))
                     Image(
                         provider = ImageProvider(R.drawable.ic_more),
                         contentDescription = "Widget settings",
-                        modifier = GlanceModifier.size(18.dp).clickable(open),
+                        modifier = GlanceModifier.size(18.dp).quietClick(widgets),
                         colorFilter = androidx.glance.ColorFilter.tint(ColorProvider(White)),
                     )
                 }
@@ -926,7 +941,7 @@ class SparklineWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snap = WidgetSnapshots.load(context, id, WidgetKinds.SPARK)
         val card = loadCoinCard(context, id, snap)
-        provideContent { CoinCardLayout(card, snap.alpha) }
+        provideContent { CoinCardLayout(card, snap.alpha, snap.tapPackage) }
     }
 }
 
@@ -936,7 +951,7 @@ class SparklineBarWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snap = WidgetSnapshots.load(context, id, WidgetKinds.SPARK_BAR)
         val card = loadCoinCard(context, id, snap)
-        provideContent { CoinCardLayout(card, snap.alpha) }
+        provideContent { CoinCardLayout(card, snap.alpha, snap.tapPackage) }
     }
 }
 
