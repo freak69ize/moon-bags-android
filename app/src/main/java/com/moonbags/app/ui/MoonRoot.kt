@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -75,6 +76,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -110,7 +112,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlin.math.roundToInt
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -134,6 +141,7 @@ import com.moonbags.app.widget.cmcSpot
 import com.moonbags.app.widget.edgeSparkBitmap
 import com.moonbags.app.widget.render
 import java.util.Locale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -1356,6 +1364,7 @@ private fun SettingsPage(state: DeskState, vm: MoonViewModel, menu: String, onMe
                 settings.settingsAlpha,
                 onMenu,
             )
+            MiGalUpgradeCard(settings.settingsAlpha, slider, sub)
         }
         if (menu == "general") {
             SettingPanel(settings.settingsAlpha) {
@@ -1543,6 +1552,146 @@ private fun SettingPanel(alpha: Float, content: @Composable androidx.compose.fou
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
     )
+}
+
+@Composable
+private fun MiGalUpgradeCard(alpha: Float, selector: Color, sub: Color) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    var release by remember { mutableStateOf<MiGalRelease?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    var percent by remember { mutableIntStateOf(0) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var awaitInstallPermission by remember { mutableStateOf(false) }
+    fun dismiss() {
+        downloadJob?.cancel()
+        downloadJob = null
+        downloading = false
+        percent = 0
+        awaitInstallPermission = false
+        release = null
+    }
+    fun startDownload(item: MiGalRelease) {
+        if (downloadJob?.isActive == true) return
+        downloading = true
+        percent = 0
+        downloadJob = scope.launch {
+            try {
+                val file = downloadMiGalRelease(context, item.apkUrl) { percent = it }
+                installDownloadedApk(context, file)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                downloading = false
+                throw cancelled
+            } catch (_: Exception) {
+                note = "Download failed"
+                downloading = false
+                percent = 0
+                awaitInstallPermission = false
+                release = null
+            }
+        }
+    }
+    DisposableEffect(lifecycleOwner, awaitInstallPermission, release) {
+        val observer = LifecycleEventObserver { _, event ->
+            val pending = release
+            if (event == Lifecycle.Event.ON_RESUME && awaitInstallPermission && pending != null && canInstallPackages(context)) {
+                awaitInstallPermission = false
+                startDownload(pending)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.Black.copy(alpha = alpha.coerceIn(0.05f, 1f)))
+            .clickable(enabled = !busy) {
+                if (busy) return@clickable
+                busy = true
+                note = ""
+                scope.launch {
+                    try {
+                        val latest = fetchLatestMiGalRelease()
+                        val installed = installedMiGalVersion(context)
+                        if (releaseIsNewer(latest.tag, installed)) {
+                            release = latest
+                        } else {
+                            note = "Mi-Gal is up to date"
+                        }
+                    } catch (_: Exception) {
+                        note = "Couldn't check"
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Check for Upgrade", color = Color.White)
+        if (busy) Text("Checking…", color = sub, fontSize = 12.sp)
+        else if (note.isNotBlank()) Text(note, color = sub, fontSize = 12.sp)
+    }
+    val shown = release
+    if (shown != null) {
+        Dialog(
+            onDismissRequest = { if (!downloading) dismiss() },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(shown.title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(shown.tag, color = sub, fontSize = 12.sp)
+                    if (shown.notes.isNotBlank()) {
+                        Text(
+                            shown.notes,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                        )
+                    }
+                    if (downloading) {
+                        Text("Downloading", color = Color.White)
+                        Text("$percent%", color = selector)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                if (downloading) return@Button
+                                if (!canInstallPackages(context)) {
+                                    awaitInstallPermission = true
+                                    openUnknownSources(context)
+                                } else {
+                                    startDownload(shown)
+                                }
+                            },
+                            enabled = !downloading,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White),
+                        ) { Text("Update", color = Color.White) }
+                        Button(
+                            onClick = { dismiss() },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = sub, contentColor = Color.White),
+                        ) { Text("Later", color = Color.White) }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
