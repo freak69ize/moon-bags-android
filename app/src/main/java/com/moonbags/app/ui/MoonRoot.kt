@@ -1621,7 +1621,7 @@ private fun MiGalUpgradeCard(alpha: Float, selector: Color, sub: Color) {
                         if (releaseIsNewer(latest.tag, installed)) {
                             release = latest
                         } else {
-                            note = "Mi-Gal is up to date"
+                            note = "Moon Bags is up to date"
                         }
                     } catch (_: Exception) {
                         note = "Couldn't check"

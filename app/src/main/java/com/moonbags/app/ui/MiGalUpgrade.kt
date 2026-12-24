@@ -20,15 +20,13 @@ data class MiGalRelease(
     val apkUrl: String,
 )
 
-private const val MiGalPackage = "com.migal.tv"
-
 fun installedMiGalVersion(context: Context): String {
     return try {
         val info = if (Build.VERSION.SDK_INT >= 33) {
-            context.packageManager.getPackageInfo(MiGalPackage, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+            context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
         } else {
             @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(MiGalPackage, 0)
+            context.packageManager.getPackageInfo(context.packageName, 0)
         }
         info.versionName ?: "0"
     } catch (_: Exception) {
@@ -66,7 +64,7 @@ fun openUnknownSources(context: Context) {
 }
 
 suspend fun fetchLatestMiGalRelease(): MiGalRelease = withContext(Dispatchers.IO) {
-    val text = httpText("https://api.github.com/repos/freak69ize/Mi-Gal/releases/latest")
+    val text = httpText("https://api.github.com/repos/freak69ize/moon-bags-android/releases/latest")
     val root = JSONObject(text)
     val tag = root.optString("tag_name")
     if (tag.isBlank()) error("No release")
@@ -78,7 +76,7 @@ suspend fun fetchLatestMiGalRelease(): MiGalRelease = withContext(Dispatchers.IO
             val name = asset.optString("name")
             if (!name.endsWith(".apk", ignoreCase = true)) continue
             apk = asset.optString("browser_download_url")
-            if (name.equals("Mi-Gal.apk", ignoreCase = true)) break
+            if (name.equals("MoonBags.apk", ignoreCase = true)) break
         }
     }
     if (apk.isBlank()) error("No APK")
@@ -94,7 +92,7 @@ suspend fun downloadMiGalRelease(context: Context, url: String, onProgress: (Int
     val connection = open(url)
     try {
         val total = connection.contentLengthLong
-        val dest = File(context.cacheDir, "Mi-Gal-update.apk")
+        val dest = File(context.cacheDir, "MoonBags-update.apk")
         if (dest.exists()) dest.delete()
         connection.inputStream.use { input ->
             dest.outputStream().use { output ->
